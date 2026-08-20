@@ -3,7 +3,9 @@
 {
 	"name": "Docker DevContainer",
 	// Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile{
-	"image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+	// Pinned to an LTS release: the rolling "ubuntu" tag tracks releases that do not
+	// ship the moby-* packages required by the docker-in-docker feature.
+	"image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
 
 	"features": {
 		"ghcr.io/devcontainers/features/docker-in-docker:2": {
