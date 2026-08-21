@@ -53,37 +53,43 @@ def sample_request_data():
             "endDate": "2026-12-31",
             "predictedInflation": 1.03
         },
-        "base": {
-            "name": "Base Salary",
-            "pay": [
-                {"startDate": "2024-01-01", "amount": 150000},
-                {"startDate": "2025-01-01", "amount": 165000}
-            ]
-        },
-        "bonus": {
-            "signing": {
-                "name": "Signing Bonus",
-                "amount": 50000,
-                "duration": {"years": 2, "months": 0, "days": 0}
-            },
-            "annual": {
-                "name": "Annual Bonus",
-                "default": 0.15,
-                "past": [
-                    {"endDate": "2024-12-31", "amount": 30000}
-                ]
-            }
-        },
-        "stocks": [
+        "jobs": [
             {
-                "name": "RSU Grant 1",
-                "ticker": "MSFT",
+                "name": "Acme",
                 "startDate": "2024-01-01",
-                "endDate": "2027-12-31",
-                "shares": 100
+                "endDate": "",
+                "pay": [
+                    {"startDate": "2024-01-01", "amount": 150000},
+                    {"startDate": "2025-01-01", "amount": 165000}
+                ],
+                "bonus": {
+                    "default": 0.15,
+                    "past": [
+                        {"endDate": "2024-12-31", "amount": 30000}
+                    ]
+                },
+                "signingBonus": {
+                    "amount": 50000,
+                    "duration": {"years": 2, "months": 0, "days": 0}
+                },
+                "stocks": [
+                    {
+                        "name": "RSU Grant 1",
+                        "ticker": "MSFT",
+                        "startDate": "2024-01-01",
+                        "endDate": "2027-12-31",
+                        "shares": 100
+                    }
+                ]
             }
         ]
     }
+
+
+@pytest.fixture
+def sample_job(sample_request_data):
+    """The single job out of the sample request."""
+    return sample_request_data["jobs"][0]
 
 
 @pytest.fixture
@@ -184,11 +190,11 @@ class TestAnnualBonus:
     def test_annual_bonus_series_mixes_amounts_and_default(self, sample_request_data):
         data = copy.deepcopy(sample_request_data)
 
-        series = getAnnualBonusSeries(data)
-        sorted_pay = sorted(data["base"]["pay"], key=lambda item: item["startDate"], reverse=True)
+        series = getAnnualBonusSeries(data['jobs'][0], data)
+        sorted_pay = sorted(data["jobs"][0]["pay"], key=lambda item: item["startDate"], reverse=True)
 
         assert 30000 in series["y"]
-        assert series["y"][-1] == get_base_pay(series["x"][-1], sorted_pay) * data["bonus"]["annual"]["default"]
+        assert series["y"][-1] == get_base_pay(series["x"][-1], sorted_pay) * data["jobs"][0]["bonus"]["default"]
 
 
 class TestSeriesGeneration:
@@ -196,9 +202,9 @@ class TestSeriesGeneration:
 
     def test_base_series(self, sample_request_data):
         """Test base salary series generation."""
-        series = getBaseSeries(sample_request_data)
+        series = getBaseSeries(sample_request_data['jobs'][0], sample_request_data)
 
-        assert series["name"] == "Base Salary"
+        assert series["name"] == "Acme Base Pay"
         assert series["type"] == "scatter"
         assert series["stackgroup"] == "one"
         assert len(series["x"]) > 0
@@ -210,14 +216,14 @@ class TestSeriesGeneration:
 
     def test_signing_bonus_series(self, sample_request_data):
         """Test signing bonus series generation."""
-        series = getSigningBonusSeries(sample_request_data)
+        series = getSigningBonusSeries(sample_request_data['jobs'][0], sample_request_data)
 
-        assert series["name"] == "Signing Bonus"
+        assert series["name"] == "Acme Signing Bonus"
         assert series["type"] == "scatter"
         assert len(series["x"]) > 0
 
         # Signing bonus should be amortized over duration
-        total_amount = sample_request_data["bonus"]["signing"]["amount"]
+        total_amount = sample_request_data["jobs"][0]["signingBonus"]["amount"]
         num_months = len(series["x"])
         expected_monthly = total_amount * 12 / num_months
 
@@ -226,9 +232,9 @@ class TestSeriesGeneration:
 
     def test_annual_bonus_series(self, sample_request_data):
         """Test annual bonus series generation."""
-        series = getAnnualBonusSeries(sample_request_data)
+        series = getAnnualBonusSeries(sample_request_data['jobs'][0], sample_request_data)
 
-        assert series["name"] == "Annual Bonus"
+        assert series["name"] == "Acme Annual Bonus"
         assert series["type"] == "scatter"
         assert len(series["x"]) > 0
         assert len(series["y"]) == len(series["x"])
@@ -248,8 +254,8 @@ class TestSeriesGeneration:
         """Test stock award series generation."""
         mock_ticker_class.return_value = mock_yfinance_ticker
 
-        stock = sample_request_data["stocks"][0]
-        series = getStockSeries(stock, sample_request_data)
+        stock = sample_request_data["jobs"][0]["stocks"][0]
+        series = getStockSeries(stock, sample_request_data['jobs'][0], sample_request_data)
 
         assert series["name"] == "RSU Grant 1"
         assert series["type"] == "scatter"
@@ -266,12 +272,12 @@ class TestSeriesGeneration:
 
         # Generate all component series
         series = []
-        series.append(getBaseSeries(sample_request_data))
-        series.append(getAnnualBonusSeries(sample_request_data))
-        series.append(getSigningBonusSeries(sample_request_data))
+        series.append(getBaseSeries(sample_request_data['jobs'][0], sample_request_data))
+        series.append(getAnnualBonusSeries(sample_request_data['jobs'][0], sample_request_data))
+        series.append(getSigningBonusSeries(sample_request_data['jobs'][0], sample_request_data))
 
-        for stock in sample_request_data["stocks"]:
-            series.append(getStockSeries(stock, sample_request_data))
+        for stock in sample_request_data["jobs"][0]["stocks"]:
+            series.append(getStockSeries(stock, sample_request_data['jobs'][0], sample_request_data))
 
         total_series = getTotalPaySeries(sample_request_data, serieses=series)
 
@@ -415,7 +421,7 @@ class TestAPIEndpoints:
                                            client, sample_request_data, mock_yfinance_ticker):
         """Test API with multiple stock grants."""
         # Add another stock grant
-        sample_request_data["stocks"].append({
+        sample_request_data["jobs"][0]["stocks"].append({
             "name": "RSU Grant 2",
             "ticker": "GOOGL",
             "startDate": "2025-01-01",
@@ -440,7 +446,7 @@ class TestAPIEndpoints:
 
     def test_api_plot_with_no_stocks(self, client, sample_request_data):
         """Test API with no stock grants."""
-        sample_request_data["stocks"] = []
+        sample_request_data["jobs"][0]["stocks"] = []
 
         response = client.post(
             '/api/v1.0/plot/',
@@ -454,7 +460,7 @@ class TestAPIEndpoints:
         # Should still have base, signing, annual bonus series
         assert len(data) >= 3
         series_names = [s["name"] for s in data]
-        assert "Base Salary" in series_names
+        assert "Acme Base Pay" in series_names
 
 
 class TestEdgeCases:
@@ -468,13 +474,13 @@ class TestEdgeCases:
 
     def test_zero_duration_signing_bonus(self, sample_request_data):
         """Test signing bonus with minimal duration."""
-        sample_request_data["bonus"]["signing"]["duration"] = {
+        sample_request_data["jobs"][0]["signingBonus"]["duration"] = {
             "years": 0,
             "months": 1,
             "days": 0
         }
 
-        series = getSigningBonusSeries(sample_request_data)
+        series = getSigningBonusSeries(sample_request_data['jobs'][0], sample_request_data)
         assert len(series["x"]) > 0
         assert all(y > 0 for y in series["y"])
 
@@ -489,8 +495,8 @@ class TestEdgeCases:
 
         mock_ticker_class.return_value = mock_yfinance_ticker
 
-        stock = sample_request_data["stocks"][0]
-        series = getStockSeries(stock, sample_request_data)
+        stock = sample_request_data["jobs"][0]["stocks"][0]
+        series = getStockSeries(stock, sample_request_data['jobs'][0], sample_request_data)
 
         # Should still generate values using current price + inflation
         assert len(series["y"]) > 0
@@ -507,9 +513,9 @@ class TestDataConsistency:
         mock_ticker_class.return_value = mock_yfinance_ticker
 
         # Generate multiple series
-        base_series = getBaseSeries(sample_request_data)
-        bonus_series = getAnnualBonusSeries(sample_request_data)
-        signing_series = getSigningBonusSeries(sample_request_data)
+        base_series = getBaseSeries(sample_request_data['jobs'][0], sample_request_data)
+        bonus_series = getAnnualBonusSeries(sample_request_data['jobs'][0], sample_request_data)
+        signing_series = getSigningBonusSeries(sample_request_data['jobs'][0], sample_request_data)
 
         # All series covering full period should have same length
         assert len(base_series["x"]) == len(bonus_series["x"])
@@ -523,8 +529,8 @@ class TestDataConsistency:
     def test_total_pay_aggregation_correctness(self, sample_request_data):
         """Test that total pay correctly sums all components."""
         # Simplified test with just base and bonus
-        base_series = getBaseSeries(sample_request_data)
-        bonus_series = getAnnualBonusSeries(sample_request_data)
+        base_series = getBaseSeries(sample_request_data['jobs'][0], sample_request_data)
+        bonus_series = getAnnualBonusSeries(sample_request_data['jobs'][0], sample_request_data)
 
         total_series = getTotalPaySeries(
             sample_request_data,
@@ -547,3 +553,53 @@ class TestDataConsistency:
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+class TestJobEndDate:
+    """Tests for forfeiting unvested pay when a job ends."""
+
+    def test_job_end_truncates_stock_without_changing_rate(self, sample_request_data):
+        stock = sample_request_data["jobs"][0]["stocks"][0]
+
+        full = getStockSeries(stock, sample_request_data["jobs"][0], sample_request_data)
+
+        ended = copy.deepcopy(sample_request_data)
+        ended["jobs"][0]["endDate"] = "2025-06-30"
+        partial = getStockSeries(stock, ended["jobs"][0], ended)
+
+        # the series stops early but the monthly vest rate is unchanged
+        assert len(partial["x"]) < len(full["x"])
+        assert partial["x"][-1].date().isoformat() == "2025-06-01"
+        assert partial["y"] == full["y"][:len(partial["y"])]
+
+    def test_job_end_truncates_base_and_bonus(self, sample_request_data):
+        ended = copy.deepcopy(sample_request_data)
+        ended["jobs"][0]["endDate"] = "2025-06-30"
+
+        for series in (getBaseSeries(ended["jobs"][0], ended),
+                       getAnnualBonusSeries(ended["jobs"][0], ended),
+                       getSigningBonusSeries(ended["jobs"][0], ended)):
+            assert series["x"][-1].date().isoformat() == "2025-06-01"
+
+    def test_empty_job_end_runs_to_the_chart_end(self, sample_request_data):
+        series = getBaseSeries(sample_request_data["jobs"][0], sample_request_data)
+        assert series["x"][-1].date().isoformat() == "2026-12-01"
+
+    def test_two_jobs_do_not_overlap(self, sample_request_data, client):
+        data = copy.deepcopy(sample_request_data)
+        data["jobs"][0]["endDate"] = "2025-06-30"
+        data["jobs"].append({
+            "name": "Globex",
+            "startDate": "2025-07-01",
+            "endDate": "",
+            "pay": [{"startDate": "2025-07-01", "amount": 200000}],
+            "bonus": {"default": 0.1, "past": []},
+            "signingBonus": {"amount": 0, "duration": {"years": 0, "months": 0}},
+            "stocks": []
+        })
+
+        acme = getBaseSeries(data["jobs"][0], data)
+        globex = getBaseSeries(data["jobs"][1], data)
+
+        assert acme["x"][-1] < globex["x"][0]
+        assert globex["y"][-1] == 200000

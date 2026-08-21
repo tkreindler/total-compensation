@@ -6,7 +6,6 @@
     "file-saver": "^2.0.5",
     "plotly.js": "^3.3.1",
     "react": "^19.2.3",
-    "react-cookie": "^8.0.1",
     "react-dom": "^19.2.3",
     "react-plotly.js": "^2.6.0",
     "react-scripts": "^5.0.1",
@@ -30,11 +29,11 @@
   },
   "devDependencies": {
     "@babel/plugin-transform-private-property-in-object": "^7.27.1",
+    "@types/file-saver": "^2.0.7",
     "@types/node": "^25.0.3",
+    "@types/plotly.js": "^3.0.9",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
-    "@types/file-saver": "^2.0.7",
-    "@types/plotly.js": "^3.0.9",
     "@types/react-plotly.js": "^2.6.4"
   },
   "browserslist": {

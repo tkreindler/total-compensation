@@ -44,42 +44,55 @@ def client():
 def real_world_request_data():
     """Real-world request data using historical dates and known tickers."""
     return {
-        "misc": {
-            "startDate": "2023-01-01",
-            "endDate": "2024-12-31",
-            "predictedInflation": 1.03
-        },
-        "base": {
-            "name": "Base Salary",
-            "pay": [
-                {"startDate": "2023-01-01", "amount": 150000},
-                {"startDate": "2024-01-01", "amount": 160000}
-            ]
-        },
-        "bonus": {
-            "signing": {
-                "name": "Signing Bonus",
-                "amount": 25000,
-                "duration": {"years": 1, "months": 0, "days": 0}
-            },
-            "annual": {
-                "name": "Annual Bonus",
-                "default": 0.15,
-                "past": [
-                    {"endDate": "2023-12-31", "amount": 27000}
-                ]
-            }
-        },
-        "stocks": [
-            {
-                "name": "MSFT Stock Grant",
-                "ticker": "MSFT",
-                "startDate": "2023-01-01",
-                "endDate": "2024-12-31",
-                "shares": 50
-            }
-        ]
-    }
+               "jobs": [
+                   {
+                       "name": "Acme",
+                       "startDate": "2023-01-01",
+                       "endDate": "",
+                       "pay": [
+                           {
+                               "startDate": "2023-01-01",
+                               "amount": 150000
+                           },
+                           {
+                               "startDate": "2024-01-01",
+                               "amount": 160000
+                           }
+                       ],
+                       "bonus": {
+                           "default": 0.15,
+                           "past": [
+                               {
+                                   "endDate": "2023-12-31",
+                                   "amount": 27000
+                               }
+                           ]
+                       },
+                       "signingBonus": {
+                           "amount": 25000,
+                           "duration": {
+                               "years": 1,
+                               "months": 0,
+                               "days": 0
+                           }
+                       },
+                       "stocks": [
+                           {
+                               "name": "MSFT Stock Grant",
+                               "ticker": "MSFT",
+                               "startDate": "2023-01-01",
+                               "endDate": "2024-12-31",
+                               "shares": 50
+                           }
+                       ]
+                   }
+               ],
+               "misc": {
+                   "startDate": "2023-01-01",
+                   "endDate": "2024-12-31",
+                   "predictedInflation": 1.03
+               }
+           }
 
 
 class TestRealYFinanceIntegration:
@@ -246,9 +259,9 @@ class TestFullAPIIntegration:
 
         # Verify all expected series are present
         series_names = [s["name"] for s in data]
-        assert "Base Salary" in series_names
-        assert "Annual Bonus" in series_names
-        assert "Signing Bonus" in series_names
+        assert "Acme Base Pay" in series_names
+        assert "Acme Annual Bonus" in series_names
+        assert "Acme Signing Bonus" in series_names
         assert "MSFT Stock Grant" in series_names
         assert "Total Pay" in series_names
 
@@ -269,7 +282,7 @@ class TestFullAPIIntegration:
     def test_api_with_multiple_stocks(self, client, real_world_request_data):
         """Test API with multiple stock grants."""
         # Add more stock grants
-        real_world_request_data["stocks"].extend([
+        real_world_request_data["jobs"][0]["stocks"].extend([
             {
                 "name": "AAPL Stock Grant",
                 "ticker": "AAPL",
@@ -322,7 +335,7 @@ class TestFullAPIIntegration:
         assert total_series is not None
 
         # Find base salary series
-        base_series = next((s for s in data if s["name"] == "Base Salary"), None)
+        base_series = next((s for s in data if s["name"] == "Acme Base Pay"), None)
         assert base_series is not None
 
         # Total should be greater than base for most months (when bonuses/stocks included)
@@ -383,40 +396,50 @@ class TestRealWorldScenarios:
     def test_standard_microsoft_compensation(self, client):
         """Test a typical Microsoft compensation package."""
         microsoft_comp = {
-            "misc": {
-                "startDate": "2021-07-01",
-                "endDate": "2023-06-30",
-                "predictedInflation": 1.03
-            },
-            "base": {
-                "name": "Base Salary",
-                "pay": [
-                    {"startDate": "2021-07-01", "amount": 180000},
-                    {"startDate": "2022-07-01", "amount": 190000}  # Promotion
-                ]
-            },
-            "bonus": {
-                "signing": {
-                    "name": "Signing Bonus",
-                    "amount": 50000,
-                    "duration": {"years": 2, "months": 0, "days": 0}
-                },
-                "annual": {
-                    "name": "Performance Bonus",
-                    "default": 0.15,
-                    "past": []
-                }
-            },
-            "stocks": [
-                {
-                    "name": "Initial RSU Grant",
-                    "ticker": "MSFT",
-                    "startDate": "2021-07-01",
-                    "endDate": "2024-06-30",
-                    "shares": 200
-                }
-            ]
-        }
+                             "jobs": [
+                                 {
+                                     "name": "Acme",
+                                     "startDate": "2021-07-01",
+                                     "endDate": "",
+                                     "pay": [
+                                         {
+                                             "startDate": "2021-07-01",
+                                             "amount": 180000
+                                         },
+                                         {
+                                             "startDate": "2022-07-01",
+                                             "amount": 190000
+                                         }
+                                     ],
+                                     "bonus": {
+                                         "default": 0.15,
+                                         "past": []
+                                     },
+                                     "signingBonus": {
+                                         "amount": 50000,
+                                         "duration": {
+                                             "years": 2,
+                                             "months": 0,
+                                             "days": 0
+                                         }
+                                     },
+                                     "stocks": [
+                                         {
+                                             "name": "Initial RSU Grant",
+                                             "ticker": "MSFT",
+                                             "startDate": "2021-07-01",
+                                             "endDate": "2024-06-30",
+                                             "shares": 200
+                                         }
+                                     ]
+                                 }
+                             ],
+                             "misc": {
+                                 "startDate": "2021-07-01",
+                                 "endDate": "2023-06-30",
+                                 "predictedInflation": 1.03
+                             }
+                         }
 
         response = client.post(
             '/api/v1.0/plot/',
@@ -445,51 +468,60 @@ class TestRealWorldScenarios:
     def test_multi_year_vesting_schedule(self, client):
         """Test multi-year stock vesting with different periods."""
         multi_year_comp = {
-            "misc": {
-                "startDate": "2023-01-01",
-                "endDate": "2026-12-31",
-                "predictedInflation": 1.025
-            },
-            "base": {
-                "name": "Base Salary",
-                "pay": [{"startDate": "2023-01-01", "amount": 200000}]
-            },
-            "bonus": {
-                "signing": {
-                    "name": "Signing Bonus",
-                    "amount": 0,
-                    "duration": {"years": 0, "months": 1, "days": 0}
-                },
-                "annual": {
-                    "name": "Annual Bonus",
-                    "default": 0.20,
-                    "past": []
-                }
-            },
-            "stocks": [
-                {
-                    "name": "Year 1 Grant",
-                    "ticker": "AAPL",
-                    "startDate": "2023-01-01",
-                    "endDate": "2027-01-01",
-                    "shares": 100
-                },
-                {
-                    "name": "Year 2 Grant",
-                    "ticker": "AAPL",
-                    "startDate": "2024-01-01",
-                    "endDate": "2028-01-01",
-                    "shares": 100
-                },
-                {
-                    "name": "Year 3 Grant",
-                    "ticker": "AAPL",
-                    "startDate": "2025-01-01",
-                    "endDate": "2029-01-01",
-                    "shares": 100
-                }
-            ]
-        }
+                              "jobs": [
+                                  {
+                                      "name": "Acme",
+                                      "startDate": "2023-01-01",
+                                      "endDate": "",
+                                      "pay": [
+                                          {
+                                              "startDate": "2023-01-01",
+                                              "amount": 200000
+                                          }
+                                      ],
+                                      "bonus": {
+                                          "default": 0.2,
+                                          "past": []
+                                      },
+                                      "signingBonus": {
+                                          "amount": 0,
+                                          "duration": {
+                                              "years": 0,
+                                              "months": 1,
+                                              "days": 0
+                                          }
+                                      },
+                                      "stocks": [
+                                          {
+                                              "name": "Year 1 Grant",
+                                              "ticker": "AAPL",
+                                              "startDate": "2023-01-01",
+                                              "endDate": "2027-01-01",
+                                              "shares": 100
+                                          },
+                                          {
+                                              "name": "Year 2 Grant",
+                                              "ticker": "AAPL",
+                                              "startDate": "2024-01-01",
+                                              "endDate": "2028-01-01",
+                                              "shares": 100
+                                          },
+                                          {
+                                              "name": "Year 3 Grant",
+                                              "ticker": "AAPL",
+                                              "startDate": "2025-01-01",
+                                              "endDate": "2029-01-01",
+                                              "shares": 100
+                                          }
+                                      ]
+                                  }
+                              ],
+                              "misc": {
+                                  "startDate": "2023-01-01",
+                                  "endDate": "2026-12-31",
+                                  "predictedInflation": 1.025
+                              }
+                          }
 
         response = client.post(
             '/api/v1.0/plot/',
@@ -509,54 +541,69 @@ class TestRealWorldScenarios:
     def test_job_transition_with_overlapping_stocks(self, client):
         """Test scenario with multiple overlapping stock grants (like refreshers)."""
         overlapping_comp = {
-            "misc": {
-                "startDate": "2021-01-01",
-                "endDate": "2023-12-31",
-                "predictedInflation": 1.03
-            },
-            "base": {
-                "name": "Base Salary",
-                "pay": [{"startDate": "2021-01-01", "amount": 175000}]
-            },
-            "bonus": {
-                "signing": {
-                    "name": "Signing Bonus",
-                    "amount": 30000,
-                    "duration": {"years": 1, "months": 6, "days": 0}
-                },
-                "annual": {
-                    "name": "Annual Bonus",
-                    "default": 0.15,
-                    "past": [
-                        {"endDate": "2022-12-31", "amount": 30000},
-                        {"endDate": "2023-12-31", "amount": 27000}
-                    ]
-                }
-            },
-            "stocks": [
-                {
-                    "name": "Initial Grant",
-                    "ticker": "MSFT",
-                    "startDate": "2021-01-01",
-                    "endDate": "2025-01-01",
-                    "shares": 150
-                },
-                {
-                    "name": "Refresh Grant 1",
-                    "ticker": "MSFT",
-                    "startDate": "2022-01-01",
-                    "endDate": "2026-01-01",
-                    "shares": 75
-                },
-                {
-                    "name": "Refresh Grant 2",
-                    "ticker": "MSFT",
-                    "startDate": "2023-01-01",
-                    "endDate": "2027-01-01",
-                    "shares": 80
-                }
-            ]
-        }
+                               "jobs": [
+                                   {
+                                       "name": "Acme",
+                                       "startDate": "2021-01-01",
+                                       "endDate": "",
+                                       "pay": [
+                                           {
+                                               "startDate": "2021-01-01",
+                                               "amount": 175000
+                                           }
+                                       ],
+                                       "bonus": {
+                                           "default": 0.15,
+                                           "past": [
+                                               {
+                                                   "endDate": "2022-12-31",
+                                                   "amount": 30000
+                                               },
+                                               {
+                                                   "endDate": "2023-12-31",
+                                                   "amount": 27000
+                                               }
+                                           ]
+                                       },
+                                       "signingBonus": {
+                                           "amount": 30000,
+                                           "duration": {
+                                               "years": 1,
+                                               "months": 6,
+                                               "days": 0
+                                           }
+                                       },
+                                       "stocks": [
+                                           {
+                                               "name": "Initial Grant",
+                                               "ticker": "MSFT",
+                                               "startDate": "2021-01-01",
+                                               "endDate": "2025-01-01",
+                                               "shares": 150
+                                           },
+                                           {
+                                               "name": "Refresh Grant 1",
+                                               "ticker": "MSFT",
+                                               "startDate": "2022-01-01",
+                                               "endDate": "2026-01-01",
+                                               "shares": 75
+                                           },
+                                           {
+                                               "name": "Refresh Grant 2",
+                                               "ticker": "MSFT",
+                                               "startDate": "2023-01-01",
+                                               "endDate": "2027-01-01",
+                                               "shares": 80
+                                           }
+                                       ]
+                                   }
+                               ],
+                               "misc": {
+                                   "startDate": "2021-01-01",
+                                   "endDate": "2023-12-31",
+                                   "predictedInflation": 1.03
+                               }
+                           }
 
         response = client.post(
             '/api/v1.0/plot/',
@@ -583,7 +630,7 @@ class TestAPIResilience:
 
     def test_api_with_invalid_ticker(self, client, real_world_request_data):
         """Test API behavior with an invalid stock ticker."""
-        real_world_request_data["stocks"][0]["ticker"] = "INVALID_TICKER_XYZ"
+        real_world_request_data["jobs"][0]["stocks"][0]["ticker"] = "INVALID_TICKER_XYZ"
 
         # In test mode, Flask raises exceptions instead of returning 500
         # So we need to temporarily disable testing mode to test error handling
@@ -607,37 +654,46 @@ class TestAPIResilience:
     def test_api_with_future_dates_only(self, client):
         """Test API with only future dates (requires prediction)."""
         future_comp = {
-            "misc": {
-                "startDate": "2027-01-01",
-                "endDate": "2029-12-31",
-                "predictedInflation": 1.03
-            },
-            "base": {
-                "name": "Base Salary",
-                "pay": [{"startDate": "2027-01-01", "amount": 200000}]
-            },
-            "bonus": {
-                "signing": {
-                    "name": "Signing Bonus",
-                    "amount": 0,
-                    "duration": {"years": 0, "months": 1, "days": 0}
-                },
-                "annual": {
-                    "name": "Annual Bonus",
-                    "default": 0.15,
-                    "past": []
-                }
-            },
-            "stocks": [
-                {
-                    "name": "Future Grant",
-                    "ticker": "MSFT",
-                    "startDate": "2027-01-01",
-                    "endDate": "2031-01-01",
-                    "shares": 100
-                }
-            ]
-        }
+                          "jobs": [
+                              {
+                                  "name": "Acme",
+                                  "startDate": "2027-01-01",
+                                  "endDate": "",
+                                  "pay": [
+                                      {
+                                          "startDate": "2027-01-01",
+                                          "amount": 200000
+                                      }
+                                  ],
+                                  "bonus": {
+                                      "default": 0.15,
+                                      "past": []
+                                  },
+                                  "signingBonus": {
+                                      "amount": 0,
+                                      "duration": {
+                                          "years": 0,
+                                          "months": 1,
+                                          "days": 0
+                                      }
+                                  },
+                                  "stocks": [
+                                      {
+                                          "name": "Future Grant",
+                                          "ticker": "MSFT",
+                                          "startDate": "2027-01-01",
+                                          "endDate": "2031-01-01",
+                                          "shares": 100
+                                      }
+                                  ]
+                              }
+                          ],
+                          "misc": {
+                              "startDate": "2027-01-01",
+                              "endDate": "2029-12-31",
+                              "predictedInflation": 1.03
+                          }
+                      }
 
         response = client.post(
             '/api/v1.0/plot/',

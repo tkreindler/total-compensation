@@ -85,7 +85,7 @@ cd backend && pytest test_selenium_e2e.py         # Selenium browser tests
 
 - **yfinance for stock data**: Yahoo Finance API doesn't support CORS, so stock lookups must go through the backend
 - **BLS API for inflation**: Custom CPI inflater in `cpi.py` (lightweight alternative to the `cpi` PyPI package)
-- **Cookie-based state persistence**: Form data is saved in browser cookies so users don't lose their input
+- **Import/Export for state**: Form data is saved by exporting a JSON file and re-importing it, rather than hidden browser state
 - **Multi-stage Docker build**: Keeps the production image small (Python alpine + pre-built React assets)
 
 ## Agent Instructions

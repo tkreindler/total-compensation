@@ -52,12 +52,13 @@ def api():
 
     series = []
 
-    series.append(getBaseSeries(data))
-    series.append(getAnnualBonusSeries(data))
-    series.append(getSigningBonusSeries(data))
+    for job in data["jobs"]:
+        series.append(getBaseSeries(job, data))
+        series.append(getAnnualBonusSeries(job, data))
+        series.append(getSigningBonusSeries(job, data))
 
-    for stock in data["stocks"]:
-        series.append(getStockSeries(stock, data))
+        for stock in job["stocks"]:
+            series.append(getStockSeries(stock, job, data))
 
     totalPaySeries = getTotalPaySeries(data, serieses=series)
     series.append(totalPaySeries)
@@ -129,7 +130,22 @@ def getInflationAdjustedStartingPaySeries(data: dict, totalPaySeries: dict) -> d
     return series
 
 
-def getStockSeries(stock: dict, data: dict) -> dict:
+def get_job_range(job: dict, data: dict) -> tuple[datetime, datetime]:
+    """
+    The window a job contributes pay over: from the day it started until the day
+    it ended, clamped to the plotted date range. An empty end date means the job
+    is still ongoing.
+    """
+    chartStart = dparser.parse(data["misc"]["startDate"])
+    chartEnd = dparser.parse(data["misc"]["endDate"])
+
+    startDate = max(dparser.parse(job["startDate"]), chartStart)
+    endDate = dparser.parse(job["endDate"]) if job["endDate"] else chartEnd
+
+    return startDate, min(endDate, chartEnd)
+
+
+def getStockSeries(stock: dict, job: dict, data: dict) -> dict:
     predictedInflation = data["misc"]["predictedInflation"]
     ticker = stock["ticker"]
 
@@ -141,8 +157,15 @@ def getStockSeries(stock: dict, data: dict) -> dict:
 
     numShares = stock["shares"]
 
+    # the vesting rate always comes from the full grant schedule, so leaving the
+    # job early forfeits the remainder instead of vesting it faster
+    schedule = [x for x in pd.date_range(start=startDate, end=endDate, freq="MS")]
+
+    _, jobEnd = get_job_range(job, data)
+    endDate = min(endDate, jobEnd)
+
     x = [x for x in pd.date_range(start=startDate, end=endDate, freq="MS")]
-    y = [numShares * tracker.get_price(date) * 12 / len(x) for date in x]
+    y = [numShares * tracker.get_price(date) * 12 / len(schedule) for date in x]
 
     series = dict()
     series["name"] = stock["name"]
@@ -155,28 +178,32 @@ def getStockSeries(stock: dict, data: dict) -> dict:
     return series
 
 
-def getSigningBonusSeries(data: dict) -> dict:
-    startDate = dparser.parse(data["misc"]["startDate"])
+def getSigningBonusSeries(job: dict, data: dict) -> dict:
+    startDate = dparser.parse(job["startDate"])
 
     duration = relativedelta(
-        years=data["bonus"]["signing"]["duration"].get("years", 0),
-        months=data["bonus"]["signing"]["duration"].get("months", 0),
-        days=data["bonus"]["signing"]["duration"].get("days", 0),
+        years=job["signingBonus"]["duration"].get("years", 0),
+        months=job["signingBonus"]["duration"].get("months", 0),
+        days=job["signingBonus"]["duration"].get("days", 0),
     )
 
-    endDate = startDate + duration
+    # like stock, the payout rate comes from the full schedule and stops with the job
+    schedule = [x for x in pd.date_range(start=startDate, end=startDate + duration, freq="MS")]
 
-    amount = data["bonus"]["signing"]["amount"]
+    _, jobEnd = get_job_range(job, data)
+    endDate = min(startDate + duration, jobEnd)
+
+    amount = job["signingBonus"]["amount"]
 
     x = [x for x in pd.date_range(
         start=startDate,
         end=endDate,
         freq="MS")]
 
-    y = [ amount * 12 / len(x) for month in x]
+    y = [ amount * 12 / len(schedule) for month in x]
 
     series = dict()
-    series["name"] = data["bonus"]["signing"]["name"]
+    series["name"] = "%s Signing Bonus" % job["name"]
     series["x"] = x
     series["y"] = y
     series["stackgroup"] = "one"
@@ -197,22 +224,20 @@ def get_base_pay(date: datetime, sortedPay: list) -> float:
         
     return 0
 
-def getBaseSeries(data: dict) -> dict:
-    startDate = dparser.parse(data["misc"]["startDate"])
-    endDate = dparser.parse(data["misc"]["endDate"])
+def getBaseSeries(job: dict, data: dict) -> dict:
+    startDate, endDate = get_job_range(job, data)
 
     x = [x for x in pd.date_range(
         start=startDate,
         end=endDate,
         freq="MS")]
 
-    pay: list = data["base"]["pay"]
-    sortedPay = sorted(pay, key=lambda item: item["startDate"], reverse=True)
+    sortedPay = sorted(job["pay"], key=lambda item: item["startDate"], reverse=True)
 
     y = [get_base_pay(month, sortedPay=sortedPay) for month in x]
 
     series = dict()
-    series["name"] = data["base"]["name"]
+    series["name"] = "%s Base Pay" % job["name"]
     series["x"] = x
     series["y"] = y
     series["stackgroup"] = "one"
@@ -233,26 +258,23 @@ def get_annual_bonus_pay(date: datetime, sortedPay: list, sortedBonuses: list, d
     # future years are predicted as a percent of base pay
     return get_base_pay(date=date, sortedPay=sortedPay) * default
 
-def getAnnualBonusSeries(data: dict) -> dict:
-    startDate = dparser.parse(data["misc"]["startDate"])
-    endDate = dparser.parse(data["misc"]["endDate"])
-    default = data["bonus"]["annual"]["default"]
+def getAnnualBonusSeries(job: dict, data: dict) -> dict:
+    startDate, endDate = get_job_range(job, data)
+    default = job["bonus"]["default"]
 
     x = [x for x in pd.date_range(
         start=startDate,
         end=endDate,
         freq="MS")]
 
-    pastBonuses: list = data["bonus"]["annual"]["past"]
-    sortedBonuses = sorted(pastBonuses, key=lambda item: item["endDate"], reverse=True)
+    sortedBonuses = sorted(job["bonus"]["past"], key=lambda item: item["endDate"], reverse=True)
 
-    pay: list = data["base"]["pay"]
-    sortedPay = sorted(pay, key=lambda item: item["startDate"], reverse=True)
+    sortedPay = sorted(job["pay"], key=lambda item: item["startDate"], reverse=True)
 
     y = [get_annual_bonus_pay(month, sortedPay=sortedPay, sortedBonuses=sortedBonuses, default=default) for month in x]
 
     series = dict()
-    series["name"] = data["bonus"]["annual"]["name"]
+    series["name"] = "%s Annual Bonus" % job["name"]
     series["x"] = x
     series["y"] = y
     series["stackgroup"] = "one"

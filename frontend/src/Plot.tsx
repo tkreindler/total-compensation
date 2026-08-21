@@ -119,7 +119,11 @@ const PlotlyPlot: React.FC<Props> = ({ request }) =>
         },
         shapes: [
             todayLine
-        ]
+        ],
+        // -1 stops plotly truncating series names like "Microsoft Base Pay" at 15 characters
+        hoverlabel: {
+            namelength: -1
+        }
     };
 
     const data: any[] = [...plotData.response]

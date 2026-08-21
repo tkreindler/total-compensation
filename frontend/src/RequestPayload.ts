@@ -1,20 +1,43 @@
 interface RequestPayload {
-    base: Base;
-    bonus: Bonus;
-    stocks: Stock[];
+    jobs: Job[];
     misc: Misc;
 }
 
 export default RequestPayload
 
-export interface Base {
+export interface Job {
     name: string;
+    startDate: string;
+    // empty means still employed there
+    endDate: string;
     pay: Pay[];
+    bonus: Bonus;
+    signingBonus: SigningBonus;
+    stocks: Stock[];
+}
+
+export interface Pay {
+    startDate: string;
+    amount: number;
 }
 
 export interface Bonus {
-    annual: AnnualBonuses;
-    signing: SigningBonus;
+    // percent of base pay used to predict bonuses that haven't happened yet
+    default: number;
+    past: PastBonus[];
+}
+
+export interface PastBonus {
+    endDate: string;
+    amount: number;
+}
+
+export interface SigningBonus {
+    amount: number;
+    duration: {
+        years: number;
+        months: number;
+    };
 }
 
 export interface Stock {
@@ -25,31 +48,6 @@ export interface Stock {
     endDate: string;
 }
 
-export interface AnnualBonuses {
-    name: string;
-    default: number;
-    past: AnnualBonus[];
-}
-
-export interface AnnualBonus {
-    endDate: string;
-    amount: number;
-}
-
-export interface SigningBonus {
-    name: string;
-    amount: number;
-    duration: {
-        years: number;
-        months: number;
-    };
-}
-
-export interface Pay {
-    startDate: string;
-    amount: number;
-}
-
 export interface Misc {
     startDate: string;
     endDate: string;
@@ -57,37 +55,37 @@ export interface Misc {
 }
 
 export const defaultRequestPayload: RequestPayload = {
-    "base": {
-        "name": "Base Pay",
-        "pay": [
-            {
-                "startDate": "2022-01-10",
-                "amount": 100000
-            },
-        ]
-    },
-    "bonus": {
-        "annual": {
-            "name": "Annual Bonus",
-            "default": 0.10,
-            "past": []
-        },
-        "signing": {
-            "name": "Signing Bonus",
-            "amount": 10000,
-            "duration": {
-                "years": 1,
-                "months": 0,
-            }
-        }
-    },
-    "stocks": [
+    "jobs": [
         {
-            "name": "On Hire Stock Award",
-            "ticker": "MSFT",
-            "shares": 100,
+            "name": "My Job",
             "startDate": "2022-01-10",
-            "endDate": "2025-08-15"
+            "endDate": "",
+            "pay": [
+                {
+                    "startDate": "2022-01-10",
+                    "amount": 100000
+                }
+            ],
+            "bonus": {
+                "default": 0.10,
+                "past": []
+            },
+            "signingBonus": {
+                "amount": 10000,
+                "duration": {
+                    "years": 1,
+                    "months": 0
+                }
+            },
+            "stocks": [
+                {
+                    "name": "On Hire Stock Award",
+                    "ticker": "MSFT",
+                    "shares": 100,
+                    "startDate": "2022-01-10",
+                    "endDate": "2025-08-15"
+                }
+            ]
         }
     ],
     "misc": {
