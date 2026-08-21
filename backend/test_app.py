@@ -12,6 +12,7 @@ Tests cover:
 
 import pytest
 import json
+import copy
 from datetime import datetime, date
 from dateutil.relativedelta import relativedelta
 import os
@@ -69,7 +70,7 @@ def sample_request_data():
                 "name": "Annual Bonus",
                 "default": 0.15,
                 "past": [
-                    {"endDate": "2024-12-31", "multiplier": 0.20}
+                    {"endDate": "2024-12-31", "amount": 30000}
                 ]
             }
         },
@@ -143,25 +144,23 @@ class TestAnnualBonus:
     """Tests for annual bonus calculations."""
 
     def test_get_annual_bonus_default(self):
-        """Test annual bonus with default multiplier."""
+        """Future years fall back to the default percent of base pay."""
         pay = [{"startDate": "2024-01-01", "amount": 150000}]
         sorted_pay = sorted(pay, key=lambda item: item["startDate"], reverse=True)
-        past_bonuses = []
-        sorted_bonuses = []
 
         result = get_annual_bonus_pay(
             datetime(2024, 6, 1),
             sorted_pay,
-            sorted_bonuses,
+            [],
             default=0.15
         )
         assert result == 150000 * 0.15
 
     def test_get_annual_bonus_with_past_bonus(self):
-        """Test annual bonus with actual past performance."""
+        """Past bonuses are flat amounts."""
         pay = [{"startDate": "2024-01-01", "amount": 150000}]
         sorted_pay = sorted(pay, key=lambda item: item["startDate"], reverse=True)
-        past_bonuses = [{"endDate": "2024-12-31", "multiplier": 0.20}]
+        past_bonuses = [{"endDate": "2024-12-31", "amount": 30000}]
         sorted_bonuses = sorted(past_bonuses, key=lambda item: item["endDate"], reverse=True)
 
         # Within the bonus year
@@ -171,9 +170,9 @@ class TestAnnualBonus:
             sorted_bonuses,
             default=0.15
         )
-        assert result == 150000 * 0.20
+        assert result == 30000
 
-        # After bonus year, should use default
+        # After bonus year, should use the default percent
         result = get_annual_bonus_pay(
             datetime(2025, 6, 1),
             sorted_pay,
@@ -181,6 +180,15 @@ class TestAnnualBonus:
             default=0.15
         )
         assert result == 150000 * 0.15
+
+    def test_annual_bonus_series_mixes_amounts_and_default(self, sample_request_data):
+        data = copy.deepcopy(sample_request_data)
+
+        series = getAnnualBonusSeries(data)
+        sorted_pay = sorted(data["base"]["pay"], key=lambda item: item["startDate"], reverse=True)
+
+        assert 30000 in series["y"]
+        assert series["y"][-1] == get_base_pay(series["x"][-1], sorted_pay) * data["bonus"]["annual"]["default"]
 
 
 class TestSeriesGeneration:
@@ -225,7 +233,7 @@ class TestSeriesGeneration:
         assert len(series["x"]) > 0
         assert len(series["y"]) == len(series["x"])
 
-        # Should reflect both base pay and bonus multiplier
+        # Should reflect the configured bonus amounts
         # First value may be 0 due to start date logic (date > startDate)
         assert any(y > 0 for y in series["y"])
 

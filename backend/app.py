@@ -224,17 +224,14 @@ def getBaseSeries(data: dict) -> dict:
 # Base pay switch statment, put promotions here as they come
 def get_annual_bonus_pay(date: datetime, sortedPay: list, sortedBonuses: list, default: float) -> float:
 
-    base_pay = get_base_pay(date=date, sortedPay=sortedPay)
-
-    multiplier: float = default
     for tup in sortedBonuses:
         endDate = dparser.parse(tup["endDate"])
 
         if date <= endDate and date > endDate - relativedelta(years=1):
-            multiplier: float = tup["multiplier"]
-            break
-        
-    return base_pay * multiplier
+            return tup["amount"]
+
+    # future years are predicted as a percent of base pay
+    return get_base_pay(date=date, sortedPay=sortedPay) * default
 
 def getAnnualBonusSeries(data: dict) -> dict:
     startDate = dparser.parse(data["misc"]["startDate"])
@@ -246,11 +243,11 @@ def getAnnualBonusSeries(data: dict) -> dict:
         end=endDate,
         freq="MS")]
 
-    pay: list = data["base"]["pay"]
-    sortedPay = sorted(pay, key=lambda item: item["startDate"], reverse=True)
-
     pastBonuses: list = data["bonus"]["annual"]["past"]
     sortedBonuses = sorted(pastBonuses, key=lambda item: item["endDate"], reverse=True)
+
+    pay: list = data["base"]["pay"]
+    sortedPay = sorted(pay, key=lambda item: item["startDate"], reverse=True)
 
     y = [get_annual_bonus_pay(month, sortedPay=sortedPay, sortedBonuses=sortedBonuses, default=default) for month in x]
 

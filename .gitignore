@@ -1,6 +1,7 @@
 # Python stuff
 env/
 __pycache__/
+.bls-cache/
 
 ## JS stuff
 node_modules/

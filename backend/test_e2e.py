@@ -66,7 +66,7 @@ def real_world_request_data():
                 "name": "Annual Bonus",
                 "default": 0.15,
                 "past": [
-                    {"endDate": "2023-12-31", "multiplier": 0.18}
+                    {"endDate": "2023-12-31", "amount": 27000}
                 ]
             }
         },
@@ -528,8 +528,8 @@ class TestRealWorldScenarios:
                     "name": "Annual Bonus",
                     "default": 0.15,
                     "past": [
-                        {"endDate": "2022-12-31", "multiplier": 0.20},
-                        {"endDate": "2023-12-31", "multiplier": 0.18}
+                        {"endDate": "2022-12-31", "amount": 30000},
+                        {"endDate": "2023-12-31", "amount": 27000}
                     ]
                 }
             },

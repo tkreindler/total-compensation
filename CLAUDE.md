@@ -23,7 +23,7 @@ total-compensation/
 │   ├── cpi.py                  # CPI inflation calculations via BLS API
 │   ├── stocks.py               # Stock price tracking via yfinance
 │   ├── requirements.txt        # Python dependencies (pinned versions)
-│   ├── .env                    # Environment config (STATIC_ROOT, BLS_API_KEY)
+│   ├── .env                    # Environment config (STATIC_ROOT, BLS_API_KEY, BLS_CACHE_DIR)
 │   ├── pytest.ini              # Test configuration
 │   ├── test_app.py             # Unit/integration tests
 │   ├── test_e2e.py             # End-to-end API tests

@@ -208,7 +208,7 @@ const Form: React.FC<Props> = ({ initialState, submitCallback, saveCallback }) =
         const newBonus: AnnualBonus =
         {
             endDate: "2022-01-10",
-            multiplier: 0.1,
+            amount: 10000,
         };
 
         setState(prevState => ({
@@ -263,8 +263,8 @@ const Form: React.FC<Props> = ({ initialState, submitCallback, saveCallback }) =
 
             switch (event.target.name)
             {
-                case "multiplier":
-                    bonus.multiplier = +event.target.value;
+                case "amount":
+                    bonus.amount = +event.target.value;
                     break;
 
                 case "endDate":
@@ -309,6 +309,29 @@ const Form: React.FC<Props> = ({ initialState, submitCallback, saveCallback }) =
         });
     };
 
+    // mirrors the backend rule: the most recent pay entry that started before the given date
+    const getBasePayAt = (date: string): number =>
+    {
+        const sorted = [...state.payload.base.pay]
+            .sort((a, b) => a.startDate < b.startDate ? 1 : -1);
+
+        for (const pay of sorted)
+        {
+            if (date > pay.startDate)
+            {
+                return pay.amount;
+            }
+        }
+
+        return 0;
+    }
+
+    const roundTo = (value: number, digits: number): number =>
+    {
+        const factor = Math.pow(10, digits);
+        return Math.round(value * factor) / factor;
+    }
+
     const createPastAnnualBonus = (bonus: AnnualBonus, index: number) =>
     {
         return (
@@ -324,14 +347,13 @@ const Form: React.FC<Props> = ({ initialState, submitCallback, saveCallback }) =
                 </label>
                 <br />
                 <label>
-                    <span>Percent multiplier of base pay </span>
+                    <span>Bonus amount (USD) </span>
                     <input
                         type="number"
-                        name="multiplier"
-                        value={Number(bonus.multiplier).toString()}
+                        name="amount"
+                        value={Number(bonus.amount).toString()}
                         onChange={(event) => handlePastAnnualChange(index, event)}
                         min={0}
-                        max={1}
                         step={0.01}
                     />
                 </label>
@@ -344,7 +366,7 @@ const Form: React.FC<Props> = ({ initialState, submitCallback, saveCallback }) =
         )
     }
     // Create a function to handle changing the value of an input field
-    const handleAnnualBonusDefaultsChange = (event: React.ChangeEvent<HTMLInputElement>) =>
+    const handleAnnualBonusDefaultsChange = (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     {
         setState(prevState =>
         {
@@ -378,6 +400,10 @@ const Form: React.FC<Props> = ({ initialState, submitCallback, saveCallback }) =
         });
     };
 
+    // the percent default is forward looking: applied against the latest base pay
+    const forwardBasePay = getBasePayAt(state.payload.misc.endDate);
+    const forwardBonusAmount = roundTo(forwardBasePay * state.payload.bonus.annual.default, 2);
+
     const annualBonus = (
         <div>
             <h3>Annual Bonus</h3>
@@ -401,6 +427,16 @@ const Form: React.FC<Props> = ({ initialState, submitCallback, saveCallback }) =
                     min={0}
                     max={1}
                     step={0.01}
+                />
+            </label>
+            <label>
+                <span> = </span>
+                <input
+                    type="text"
+                    name="defaultAmount"
+                    value={`$${forwardBonusAmount}`}
+                    readOnly
+                    title="Predicted bonus amount based on the latest base pay"
                 />
             </label>
             <hr />

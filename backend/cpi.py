@@ -1,6 +1,8 @@
 import requests
 from requests import Response
 from datetime import date
+import hashlib
+import json
 import math
 import os
 
@@ -8,6 +10,10 @@ _api_url = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
 
 # optional API key to use with the BLS for higher limits
 BLS_API_KEY = os.getenv('BLS_API_KEY')
+
+# optional directory for caching BLS responses, mostly useful for development
+# where the daily request quota is easy to exhaust. Caching is off unless set.
+BLS_CACHE_DIR = os.getenv('BLS_CACHE_DIR')
 
 class inflater:
     """
@@ -40,9 +46,7 @@ class inflater:
         if BLS_API_KEY != None:
             request_data["registrationKey"] = BLS_API_KEY
 
-        response = requests.post(_api_url, json = request_data)
-
-        series = self._process_bls_response(response)
+        series = self._fetch_series(request_data)
 
         # Find the first entry with a valid value (not '-')
         latest_entry = next((x for x in series if x["value"] != '-'), series[0])
@@ -52,6 +56,36 @@ class inflater:
         self.latest_value = float(latest_entry["value"])
         
         self._consume_series(series)
+
+
+    def _fetch_series(self, request_data: dict) -> list[dict[str, str]]:
+        """
+        Sends a request to the BLS API and returns the processed series.
+
+        If BLS_CACHE_DIR is set the series is read from / written to disk so repeated
+        runs don't consume the daily BLS request quota.
+        """
+
+        if BLS_CACHE_DIR:
+            path = self._cache_path(request_data)
+            if os.path.exists(path):
+                with open(path) as f:
+                    return json.load(f)
+
+        response = requests.post(_api_url, json = request_data)
+
+        series = self._process_bls_response(response)
+        if BLS_CACHE_DIR:
+            os.makedirs(BLS_CACHE_DIR, exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(series, f)
+
+        return series
+
+
+    def _cache_path(self, request_data: dict) -> str:
+        key = hashlib.sha256(json.dumps(request_data, sort_keys=True, default=str).encode()).hexdigest()
+        return os.path.join(BLS_CACHE_DIR, "bls-%s.json" % key)
 
 
     def get_cpi_value(self, date: date, predictedInflation: float | None = None) -> float:
@@ -103,9 +137,7 @@ class inflater:
         if BLS_API_KEY != None:
             request_data["registrationKey"] = BLS_API_KEY
 
-        response = requests.post(_api_url, json = request_data)
-
-        series = self._process_bls_response(response)
+        series = self._fetch_series(request_data)
         self._consume_series(series)
 
         if year not in self.cpi_data:

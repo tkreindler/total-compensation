@@ -33,7 +33,7 @@ export interface AnnualBonuses {
 
 export interface AnnualBonus {
     endDate: string;
-    multiplier: number;
+    amount: number;
 }
 
 export interface SigningBonus {
