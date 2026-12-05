@@ -10,9 +10,10 @@ import { formatMoney, formatMonth, plural, todayIso } from "./format";
 import ErrorBoundary from "./ErrorBoundary";
 import type { ChartTheme } from "./Chart";
 
-const Chart = React.lazy(() => import("./Chart"));
+const loadChart = () => import("./Chart");
+const Chart = React.lazy(loadChart);
 
-const DEBOUNCE_MS = 600;
+const DEBOUNCE_MS = 350;
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
 const LIGHT: ChartTheme = { ink: "#16181d", muted: "#6b7280", grid: "#e8e9ee", surface: "#ffffff", accent: "#d97706", dark: false };
@@ -252,8 +253,13 @@ function App() {
     const [dragging, setDragging] = useState(false);
     const { toasts, push, dismiss } = useToasts();
     const fileInput = useRef<HTMLInputElement>(null);
-    const firstRequest = useRef(true);
+    const immediateNextFetch = useRef(true);
     const dark = useDarkMode();
+
+    // Start downloading the Plotly chunk immediately in parallel with the first API request
+    useEffect(() => {
+        void loadChart();
+    }, []);
 
     const clientErrors = useMemo(() => validatePayload(payload), [payload]);
     const valid = Object.keys(clientErrors).length === 0;
@@ -275,6 +281,8 @@ function App() {
             return;
         }
         const controller = new AbortController();
+        const delay = immediateNextFetch.current ? 0 : DEBOUNCE_MS;
+        immediateNextFetch.current = false;
         const timer = setTimeout(() => {
             setPlot((p) => ({ ...p, loading: true }));
             fetchPlot(payload, controller.signal)
@@ -288,8 +296,7 @@ function App() {
                         : new PlotError("server", "Something unexpected went wrong while loading the chart.");
                     setPlot((p) => ({ ...p, error, errorFor: payload, loading: false }));
                 });
-        }, firstRequest.current ? 0 : DEBOUNCE_MS);
-        firstRequest.current = false;
+        }, delay);
         return () => {
             clearTimeout(timer);
             controller.abort();
@@ -316,6 +323,7 @@ function App() {
     }, []);
 
     const load = useCallback((next: RequestPayload) => {
+        immediateNextFetch.current = true;
         setPayload(next);
         setExpanded(next.jobs.map((_, i) => i === 0));
         setDirty(false);
@@ -495,7 +503,7 @@ function App() {
             <main className="layout">
                 <div className="layout__chart">
                     <ChartPanel plot={plot} payload={payload} clientErrors={clientErrors} theme={dark ? DARK : LIGHT}
-                        onRetry={() => setRetryKey((k) => k + 1)} onFocusPath={focusPath} />
+                        onRetry={() => { immediateNextFetch.current = true; setRetryKey((k) => k + 1); }} onFocusPath={focusPath} />
                 </div>
                 <div className="layout__editor">
                     <ErrorBoundary fallback={(reset) => (

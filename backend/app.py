@@ -13,6 +13,8 @@ import os
 import json
 import pandas as pd
 import math
+import threading
+import time
 import traceback
 from cpi import inflater
 from stocks import price_tracker
@@ -25,13 +27,27 @@ if DISABLE_INFLATION == None:
 else:
     DISABLE_INFLATION = DISABLE_INFLATION.lower() == "true"
 
+CPI_CACHE_TTL_SECONDS = 86400  # 24 hours
 cpi = None
+_cpi_loaded_at = 0.0
+_cpi_lock = threading.Lock()
+
 
 def get_cpi_instance() -> inflater:
-    global cpi
-    if cpi is None:
-        cpi = inflater()
-    return cpi
+    global cpi, _cpi_loaded_at
+    with _cpi_lock:
+        now = time.monotonic()
+        if cpi is None or (now - _cpi_loaded_at) >= CPI_CACHE_TTL_SECONDS:
+            cpi = inflater()
+            _cpi_loaded_at = now
+        return cpi
+
+
+def clear_cpi_cache() -> None:
+    global cpi, _cpi_loaded_at
+    with _cpi_lock:
+        cpi = None
+        _cpi_loaded_at = 0.0
 
 # Create a Flask app instance, serving static assets
 # Note: static_url_path="" means files in static_folder are served from root
@@ -100,6 +116,24 @@ def compute_plot(data) -> tuple[list, list[str]]:
 
     series = []
     warnings = []
+    predicted_inflation = data["misc"]["predictedInflation"]
+
+    # Compute the earliest needed historical date per ticker across all jobs so
+    # each ticker's history is fetched once over the union range.
+    ticker_min_start: dict[str, date] = {}
+    for job in data["jobs"]:
+        job_dates = get_job_dates(job, data)
+        for stock in job["stocks"]:
+            ticker = stock["ticker"].strip().upper()
+            stock_start = dparser.parse(stock["startDate"])
+            stock_end = dparser.parse(stock["endDate"])
+            active = [d for d in job_dates if stock_start <= d < stock_end]
+            needed = active[0].date() if active else stock_start.date()
+            prev = ticker_min_start.get(ticker)
+            if prev is None or needed < prev:
+                ticker_min_start[ticker] = needed
+
+    trackers: dict[str, price_tracker] = {}
 
     for i, job in enumerate(data["jobs"]):
         series.append(getBaseSeries(job, data))
@@ -107,7 +141,18 @@ def compute_plot(data) -> tuple[list, list[str]]:
         series.append(getSigningBonusSeries(job, data))
 
         for j, stock in enumerate(job["stocks"]):
-            series.append(get_stock_series_checked(stock, job, data, f"jobs[{i}].stocks[{j}]"))
+            ticker = stock["ticker"].strip().upper()
+            tracker = trackers.get(ticker)
+            if tracker is None:
+                tracker = _get_price_tracker_checked(
+                    ticker,
+                    predicted_inflation,
+                    ticker_min_start.get(ticker),
+                    stock["name"],
+                    f"jobs[{i}].stocks[{j}]",
+                )
+                trackers[ticker] = tracker
+            series.append(get_stock_series_checked(stock, job, data, f"jobs[{i}].stocks[{j}]", tracker=tracker))
 
     totalPaySeries = getTotalPaySeries(data, serieses=series)
     series.append(totalPaySeries)
@@ -123,11 +168,38 @@ def compute_plot(data) -> tuple[list, list[str]]:
     return series, warnings
 
 
-def get_stock_series_checked(stock: dict, job: dict, data: dict, path: str) -> dict:
+def _get_price_tracker_checked(
+    ticker: str,
+    predicted_inflation: float,
+    start_date: date | None,
+    stock_name: str,
+    path: str,
+) -> price_tracker:
+    try:
+        return price_tracker(predicted_inflation, ticker, start_date=start_date)
+    except ValueError as e:
+        raise ApiError(422, "invalid_ticker",
+                       f"Couldn't find stock prices for \"{ticker}\" ({stock_name}).",
+                       [{"path": f"{path}.ticker", "message": str(e)}])
+    except Exception as e:
+        print("Market data lookup failed for %s: %s" % (ticker, e))
+        raise ApiError(502, "market_data_unavailable",
+                       f"Couldn't reach Yahoo Finance to price \"{ticker}\". "
+                       "This is usually temporary, so try again in a minute.",
+                       [{"path": f"{path}.ticker", "message": "Market data lookup failed."}])
+
+
+def get_stock_series_checked(
+    stock: dict,
+    job: dict,
+    data: dict,
+    path: str,
+    tracker: price_tracker | None = None,
+) -> dict:
     """getStockSeries, translating ticker/market-data failures into clear API errors."""
     ticker = stock["ticker"].strip().upper()
     try:
-        return getStockSeries({**stock, "ticker": ticker}, job, data)
+        return getStockSeries({**stock, "ticker": ticker}, job, data, tracker=tracker)
     except ValueError as e:
         raise ApiError(422, "invalid_ticker",
                        f"Couldn't find stock prices for \"{ticker}\" ({stock['name']}).",
@@ -151,8 +223,11 @@ def build_summary(data: dict, series: list) -> dict:
         "totalPay": None,
     }
     if points:
-        today = pd.Timestamp(date.today()).replace(day=1)
-        current = next((y for x, y in points if x == today), None)
+        today = date.today()
+        current = next(
+            (y for x, y in points if x.year == today.year and x.month == today.month),
+            None,
+        )
         peak_x, peak_y = max(points, key=lambda p: p[1])
         summary["totalPay"] = {
             "first": points[0][1],
@@ -189,24 +264,35 @@ def health():
     return _json_response({"status": "ok"})
 
 
-def getTotalPaySeries(data: dict, serieses: list) -> dict:
-    startDate = dparser.parse(data["misc"]["startDate"])
-    endDate = dparser.parse(data["misc"]["endDate"])
+def get_chart_dates(data: dict) -> list[pd.Timestamp]:
+    """Canonical month-start grid for the plotted date range."""
+    start_date = dparser.parse(data["misc"]["startDate"])
+    end_date = dparser.parse(data["misc"]["endDate"])
+    return list(pd.date_range(start=start_date, end=end_date, freq="MS"))
 
-    x = [x for x in pd.date_range(
-        start=startDate,
-        end=endDate,
-        freq="MS")]
-    y = []
-    for date in x:
-        total = 0
-        for other in serieses:
-            try:
-                i = other["x"].index(date)
-                total += other["y"][i]
-            except:
-                pass
-        y.append(total)
+
+def get_job_dates(job: dict, data: dict) -> list[pd.Timestamp]:
+    """
+    Monthly chart dates during which a job is active.
+
+    job.startDate is inclusive; an explicit job.endDate is exclusive on the
+    month-start grid so:
+    - endDate='2025-06-30' includes 2025-06-01 and stops before 2025-07-01
+    - back-to-back jobs ending/starting on the 1st (e.g. 2025-06-01) do not double-count.
+    An empty endDate means the job is ongoing through the end of the chart.
+    """
+    job_start = dparser.parse(job["startDate"])
+    job_end = dparser.parse(job["endDate"]) if job["endDate"] else None
+    return [
+        d for d in get_chart_dates(data)
+        if d >= job_start and (job_end is None or d < job_end)
+    ]
+
+
+def getTotalPaySeries(data: dict, serieses: list) -> dict:
+    x = get_chart_dates(data)
+    lookups = [dict(zip(other["x"], other["y"])) for other in serieses]
+    y = [sum(lookup.get(dt, 0.0) for lookup in lookups) for dt in x]
 
     series = dict()
     series["name"] = "Total Pay"
@@ -218,27 +304,37 @@ def getTotalPaySeries(data: dict, serieses: list) -> dict:
 
     return series
 
+
 def getInflationAdjustedStartingPaySeries(data: dict, totalPaySeries: dict) -> dict:
-    startDate = dparser.parse(data["misc"]["startDate"])
-    endDate = dparser.parse(data["misc"]["endDate"])
-
     predictedInflation = data["misc"]["predictedInflation"]
+    x = get_chart_dates(data)
+    total_x = totalPaySeries.get("x", [])
+    total_y = totalPaySeries.get("y", [])
 
-    x = [x for x in pd.date_range(
-        start=startDate,
-        end=endDate,
-        freq="MS")]
-    
-    startingPay = totalPaySeries["y"][0]
-    startDate = x[0].date()
+    if not x or not total_y:
+        return {
+            "name": "Inflation Adjusted Starting Pay",
+            "x": [],
+            "y": [],
+            "visible": "legendonly",
+            "type": "scatter",
+            "line": { "shape": "hv" },
+        }
 
+    # Anchor to the first month with positive total pay so charts that start
+    # before the first job don't draw a flat $0 inflation line.
+    anchor_idx = next((i for i, val in enumerate(total_y) if val > 0), 0)
+    startingPay = total_y[anchor_idx]
+    anchor_ts = total_x[anchor_idx] if anchor_idx < len(total_x) else x[0]
+    anchor_date = anchor_ts.date() if isinstance(anchor_ts, (datetime, pd.Timestamp)) else anchor_ts
+
+    active_x = [d for d in x if d.date() >= anchor_date]
     cpi = get_cpi_instance()
-
-    y = [cpi.inflate(startingPay, startDate, date.date(), predictedInflation=predictedInflation) for date in x]
+    y = [cpi.inflate(startingPay, anchor_date, d.date(), predictedInflation=predictedInflation) for d in active_x]
 
     series = dict()
     series["name"] = "Inflation Adjusted Starting Pay"
-    series["x"] = x
+    series["x"] = active_x
     series["y"] = y
     series["visible"] = "legendonly"
     series["type"] = "scatter"
@@ -262,27 +358,30 @@ def get_job_range(job: dict, data: dict) -> tuple[datetime, datetime]:
     return startDate, min(endDate, chartEnd)
 
 
-def getStockSeries(stock: dict, job: dict, data: dict) -> dict:
+def getStockSeries(stock: dict, job: dict, data: dict, tracker: price_tracker | None = None) -> dict:
     predictedInflation = data["misc"]["predictedInflation"]
-    ticker = stock["ticker"]
-
-    # object to track stock price live
-    tracker = price_tracker(predictedInflation, ticker)
+    ticker = stock["ticker"].strip().upper()
 
     startDate = dparser.parse(stock["startDate"])
     endDate = dparser.parse(stock["endDate"])
-
     numShares = stock["shares"]
 
-    # the vesting rate always comes from the full grant schedule, so leaving the
-    # job early forfeits the remainder instead of vesting it faster
-    schedule = [x for x in pd.date_range(start=startDate, end=endDate, freq="MS")]
+    # The vesting rate always comes from the full grant schedule [startDate, endDate),
+    # so leaving the job early or zooming the chart window never distorts the rate.
+    schedule = list(pd.date_range(start=startDate, end=endDate, freq="MS", inclusive="left"))
+    x = [d for d in get_job_dates(job, data) if startDate <= d < endDate]
 
-    _, jobEnd = get_job_range(job, data)
-    endDate = min(endDate, jobEnd)
+    # Always obtain/validate the tracker so invalid tickers fail fast even if out of view.
+    if tracker is None:
+        fetch_start = x[0].date() if x else startDate.date()
+        tracker = price_tracker(predictedInflation, ticker, start_date=fetch_start)
 
-    x = [x for x in pd.date_range(start=startDate, end=endDate, freq="MS")]
-    y = [numShares * tracker.get_price(date) * 12 / len(schedule) for date in x]
+    if not schedule or not x:
+        x = []
+        y = []
+    else:
+        vest_factor = numShares * 12 / len(schedule)
+        y = [tracker.get_price(d) * vest_factor for d in x]
 
     series = dict()
     series["name"] = stock["name"]
@@ -303,21 +402,21 @@ def getSigningBonusSeries(job: dict, data: dict) -> dict:
         months=job["signingBonus"]["duration"].get("months", 0),
         days=job["signingBonus"]["duration"].get("days", 0),
     )
+    bonusEnd = startDate + duration
 
-    # like stock, the payout rate comes from the full schedule and stops with the job
-    schedule = [x for x in pd.date_range(start=startDate, end=startDate + duration, freq="MS")]
-
-    _, jobEnd = get_job_range(job, data)
-    endDate = min(startDate + duration, jobEnd)
+    # Half-open [startDate, bonusEnd) ensures a 2-year bonus starting on the 1st
+    # spans exactly 24 months (not 25). Rate comes from the full schedule and
+    # payout stops with the job and is clamped to the chart window.
+    schedule = list(pd.date_range(start=startDate, end=bonusEnd, freq="MS", inclusive="left"))
+    x = [d for d in get_job_dates(job, data) if startDate <= d < bonusEnd]
 
     amount = job["signingBonus"]["amount"]
-
-    x = [x for x in pd.date_range(
-        start=startDate,
-        end=endDate,
-        freq="MS")]
-
-    y = [ amount * 12 / len(schedule) for month in x]
+    if not schedule or not x:
+        x = []
+        y = []
+    else:
+        rate = amount * 12 / len(schedule)
+        y = [rate for _ in x]
 
     series = dict()
     series["name"] = "%s Signing Bonus" % job["name"]
@@ -329,27 +428,33 @@ def getSigningBonusSeries(job: dict, data: dict) -> dict:
 
     return series
 
-# Base pay switch statment, put promotions here as they come
-def get_base_pay(date: datetime, sortedPay: list) -> float:
 
+def _parse_dt(value) -> datetime:
+    if isinstance(value, datetime):
+        return value
+    return dparser.parse(value)
+
+
+# Base pay switch statement, put promotions here as they come
+def get_base_pay(date: datetime, sortedPay: list) -> float:
     for tup in sortedPay:
-        startDate = dparser.parse(tup["startDate"])
+        startDate = _parse_dt(tup["startDate"])
         amount = tup["amount"]
 
-        if date > startDate:
+        if date >= startDate:
             return amount
-        
+
     return 0
 
+
 def getBaseSeries(job: dict, data: dict) -> dict:
-    startDate, endDate = get_job_range(job, data)
+    x = get_job_dates(job, data)
 
-    x = [x for x in pd.date_range(
-        start=startDate,
-        end=endDate,
-        freq="MS")]
-
-    sortedPay = sorted(job["pay"], key=lambda item: item["startDate"], reverse=True)
+    parsedPay = [
+        {"startDate": _parse_dt(item["startDate"]), "amount": item["amount"]}
+        for item in job["pay"]
+    ]
+    sortedPay = sorted(parsedPay, key=lambda item: item["startDate"], reverse=True)
 
     y = [get_base_pay(month, sortedPay=sortedPay) for month in x]
 
@@ -363,32 +468,42 @@ def getBaseSeries(job: dict, data: dict) -> dict:
 
     return series
 
-# Base pay switch statment, put promotions here as they come
+
 def get_annual_bonus_pay(date: datetime, sortedPay: list, sortedBonuses: list, default: float) -> float:
+    # Evaluate past bonuses in chronological order so consecutive or short-interval
+    # bonuses never overlap or clobber an earlier bonus's period.
+    bonuses = sorted(
+        ((_parse_dt(tup["endDate"]), tup["amount"]) for tup in sortedBonuses),
+        key=lambda pair: pair[0],
+    )
+    prev_end: datetime | None = None
+    for endDate, amount in bonuses:
+        window_start = endDate - relativedelta(years=1)
+        if prev_end is not None and prev_end > window_start:
+            window_start = prev_end
+        if window_start < date <= endDate:
+            return amount
+        prev_end = endDate
 
-    for tup in sortedBonuses:
-        endDate = dparser.parse(tup["endDate"])
-
-        if date <= endDate and date > endDate - relativedelta(years=1):
-            return tup["amount"]
-
-    # future years are predicted as a percent of base pay
+    # future years (or uncovered periods) are predicted as a percent of base pay
     return get_base_pay(date=date, sortedPay=sortedPay) * default
 
+
 def getAnnualBonusSeries(job: dict, data: dict) -> dict:
-    startDate, endDate = get_job_range(job, data)
+    x = get_job_dates(job, data)
     default = job["bonus"]["default"]
 
-    x = [x for x in pd.date_range(
-        start=startDate,
-        end=endDate,
-        freq="MS")]
+    parsedBonuses = [
+        {"endDate": _parse_dt(item["endDate"]), "amount": item["amount"]}
+        for item in job["bonus"]["past"]
+    ]
+    parsedPay = [
+        {"startDate": _parse_dt(item["startDate"]), "amount": item["amount"]}
+        for item in job["pay"]
+    ]
+    sortedPay = sorted(parsedPay, key=lambda item: item["startDate"], reverse=True)
 
-    sortedBonuses = sorted(job["bonus"]["past"], key=lambda item: item["endDate"], reverse=True)
-
-    sortedPay = sorted(job["pay"], key=lambda item: item["startDate"], reverse=True)
-
-    y = [get_annual_bonus_pay(month, sortedPay=sortedPay, sortedBonuses=sortedBonuses, default=default) for month in x]
+    y = [get_annual_bonus_pay(month, sortedPay=sortedPay, sortedBonuses=parsedBonuses, default=default) for month in x]
 
     series = dict()
     series["name"] = "%s Annual Bonus" % job["name"]

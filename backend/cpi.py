@@ -5,8 +5,10 @@ import hashlib
 import json
 import math
 import os
+import threading
 
 _api_url = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+REQUEST_TIMEOUT_SECONDS = 10
 
 # optional API key to use with the BLS for higher limits
 BLS_API_KEY = os.getenv('BLS_API_KEY')
@@ -37,6 +39,7 @@ class inflater:
         """
 
         self.seriesId: str = seriesId
+        self._lock = threading.Lock()
 
         # a dictionary of year -> array of cpi values by month
         self.cpi_data: dict[int, list[float | None]] = {}
@@ -48,8 +51,14 @@ class inflater:
 
         series = self._fetch_series(request_data)
 
-        # Find the first entry with a valid value (not '-')
-        latest_entry = next((x for x in series if x["value"] != '-'), series[0])
+        # Find the first monthly entry (M01..M12) with a valid value (not '-')
+        monthly = [
+            x for x in series
+            if isinstance(x.get("period"), str)
+            and x["period"].startswith("M")
+            and 1 <= int(x["period"][1:]) <= 12
+        ]
+        latest_entry = next((x for x in monthly if x["value"] != '-'), (monthly or series)[0])
         
         self.latest_year = int(latest_entry["year"])
         self.latest_month = int(latest_entry["period"][1:])
@@ -72,7 +81,7 @@ class inflater:
                 with open(path) as f:
                     return json.load(f)
 
-        response = requests.post(_api_url, json = request_data)
+        response = requests.post(_api_url, json = request_data, timeout=REQUEST_TIMEOUT_SECONDS)
 
         series = self._process_bls_response(response)
         if BLS_CACHE_DIR:
@@ -109,11 +118,13 @@ class inflater:
 
         if date.year > self.latest_year or (date.year == self.latest_year and date.month > self.latest_month):
             return self._get_predicted_cpi_value(date, predictedInflation)
-        
-        if date.year not in self.cpi_data:
-            self._load_data_from_api(date.year)
 
-        val: float | None = self.cpi_data[date.year][date.month - 1]
+        with self._lock:
+            if date.year not in self.cpi_data:
+                self._load_data_from_api(date.year)
+
+            val: float | None = self.cpi_data[date.year][date.month - 1]
+
         if val == None:
             # If we have a null value in the historical data (e.g., BLS hasn't released it yet),
             # fall back to predicted inflation
@@ -250,7 +261,12 @@ Did you mean to add 1 from the value you used?
             latest_year_data = [None for _ in range(12)]
 
             for x in series_for_year:
-                month = int(x["period"][1:])
+                period = x.get("period", "")
+                if not isinstance(period, str) or not period.startswith("M"):
+                    continue
+                month = int(period[1:])
+                if month < 1 or month > 12:
+                    continue
                 # Skip entries with missing data (represented as '-')
                 if x["value"] == '-':
                     continue
