@@ -19,7 +19,8 @@ total-compensation/
 │   ├── launch.json             # Debug configs (Flask backend, Edge frontend)
 │   └── settings.json           # Editor formatting rules
 ├── backend/
-│   ├── app.py                  # Flask application (API endpoints, static serving)
+│   ├── app.py                  # Flask application (API endpoints, JSON errors, static serving)
+│   ├── validation.py           # Request payload validation + ApiError
 │   ├── cpi.py                  # CPI inflation calculations via BLS API
 │   ├── stocks.py               # Stock price tracking via yfinance
 │   ├── requirements.txt        # Python dependencies (pinned versions)
@@ -30,11 +31,16 @@ total-compensation/
 │   └── test_selenium_e2e.py    # Selenium browser tests
 ├── frontend/
 │   ├── src/
-│   │   ├── App.tsx             # Main React component
-│   │   ├── Form.tsx            # Compensation input form
-│   │   ├── Plot.tsx            # Plotly chart display
-│   │   ├── RequestPayload.ts   # TypeScript interface for form data
-│   │   └── ResponsePayload.ts  # TypeScript interface for API response
+│   │   ├── App.tsx             # App shell: state, auto-refreshing chart panel, import/export, toasts
+│   │   ├── Editor.tsx          # Chart settings + collapsible job cards
+│   │   ├── fields.tsx          # Field/NumberField/TextField inputs with inline errors, icons
+│   │   ├── Chart.tsx           # Plotly chart (lazy-loaded, plotly.js-basic-dist-min)
+│   │   ├── api.ts              # fetchPlot(): POST /api/v2/plot, maps failures to PlotError
+│   │   ├── validate.ts         # Client-side mirror of backend/validation.py
+│   │   ├── ErrorBoundary.tsx   # Keeps UI crashes from blanking the page
+│   │   ├── format.ts           # Money/date formatting helpers
+│   │   ├── RequestPayload.ts   # Request types, JSON import parsing + legacy migration
+│   │   └── ResponsePayload.ts  # API response + error types
 │   ├── public/                 # Static HTML, manifest
 │   ├── build/                  # Production build output (generated)
 │   ├── package.json            # Node dependencies
@@ -60,7 +66,8 @@ Dependencies are installed automatically by `post-create.sh`. To run:
 
 - **Backend**: `cd backend && flask run --port 8000`
 - **Frontend**: `cd frontend && npm start` (port 3000, hot-reload)
-- For frontend dev, temporarily change the API URL in `frontend/src/Plot.tsx` to `localhost:8000`
+- The CRA dev server proxies `/api` to `localhost:8000` (`proxy` in `frontend/package.json`)
+- Frontend checks: `npx tsc --noEmit`, `CI=true npm test`, `CI=true npm run build`
 
 ### Running via Docker
 
@@ -78,7 +85,12 @@ cd backend && pytest test_selenium_e2e.py         # Selenium browser tests
 
 ## API
 
-- `POST /api/v1.0/plot/` - Accepts compensation data, returns chart series
+- `POST /api/v2/plot` - Accepts compensation data, returns `{series, warnings, summary}` (ISO dates). Used by the frontend.
+- `POST /api/v1.0/plot/` - Legacy: same input, returns a bare list of series
+- `GET /api/health` - Liveness check
+- Errors from any `/api/` route are JSON: `{"error": {"code", "message", "details?": [{"path", "message"}]}}`
+  - 400 `invalid_json`, 415 `unsupported_media_type`, 422 `invalid_payload` / `invalid_ticker`, 502 `market_data_unavailable`, 500 `internal_error`
+  - `path` is like `jobs[0].stocks[1].ticker`; the frontend shows the message next to that field
 - `GET /` - Serves the React frontend
 
 ## Key Decisions

@@ -378,8 +378,9 @@ class TestAPIEndpoints:
             data='not json',
             content_type='text/plain'
         )
-        assert response.status_code == 200
+        assert response.status_code == 415
         assert b"Content-Type not supported" in response.data
+        assert response.get_json()["error"]["code"] == "unsupported_media_type"
 
     @patch('stocks.yfinance.Ticker')
     @patch('app.get_cpi_instance')
@@ -603,3 +604,97 @@ class TestJobEndDate:
 
         assert acme["x"][-1] < globex["x"][0]
         assert globex["y"][-1] == 200000
+
+
+class TestValidationAndErrors:
+    """Structured JSON errors and payload validation."""
+
+    def test_valid_sample_has_no_errors(self, sample_request_data):
+        from validation import validate_payload
+        assert validate_payload(sample_request_data) == []
+
+    def test_validation_reports_field_paths(self, sample_request_data):
+        from validation import validate_payload
+        sample_request_data["misc"]["endDate"] = "2023-01-01"
+        sample_request_data["jobs"][0]["pay"][0]["amount"] = "lots"
+        sample_request_data["jobs"][0]["stocks"][0]["ticker"] = "not a ticker!"
+        sample_request_data["jobs"][0]["stocks"][0]["endDate"] = "2023-02-30"
+        paths = {e["path"] for e in validate_payload(sample_request_data)}
+        assert paths == {
+            "misc.endDate",
+            "jobs[0].pay[0].amount",
+            "jobs[0].stocks[0].ticker",
+            "jobs[0].stocks[0].endDate",
+        }
+
+    def test_validation_rejects_non_object_and_empty_jobs(self):
+        from validation import validate_payload
+        assert validate_payload([])[0]["path"] == ""
+        errors = validate_payload({"jobs": [], "misc": {
+            "startDate": "2024-01-01", "endDate": "2025-01-01", "predictedInflation": 1.03}})
+        assert errors == [{"path": "jobs", "message": "Add at least one job."}]
+
+    def test_booleans_are_not_numbers(self, sample_request_data):
+        from validation import validate_payload
+        sample_request_data["jobs"][0]["stocks"][0]["shares"] = True
+        assert validate_payload(sample_request_data)[0]["path"] == "jobs[0].stocks[0].shares"
+
+    def test_api_returns_422_with_details(self, client, sample_request_data):
+        sample_request_data["jobs"][0]["name"] = ""
+        response = client.post('/api/v2/plot', json=sample_request_data)
+        assert response.status_code == 422
+        error = response.get_json()["error"]
+        assert error["code"] == "invalid_payload"
+        assert error["details"][0]["path"] == "jobs[0].name"
+
+    def test_api_malformed_json(self, client):
+        response = client.post('/api/v2/plot', data='{nope', content_type='application/json')
+        assert response.status_code == 400
+        assert response.get_json()["error"]["code"] == "invalid_json"
+
+    def test_v1_also_validates(self, client):
+        response = client.post('/api/v1.0/plot/', json={"jobs": "nope"})
+        assert response.status_code == 422
+
+    @patch('stocks.yfinance.Ticker')
+    def test_invalid_ticker_is_422_with_path(self, mock_ticker_class, client, sample_request_data):
+        mock = Mock()
+        mock.info = {"symbol": None}
+        mock_ticker_class.return_value = mock
+        sample_request_data["jobs"][0]["stocks"][0]["ticker"] = "ZZZZQ"
+        response = client.post('/api/v2/plot', json=sample_request_data)
+        assert response.status_code == 422
+        error = response.get_json()["error"]
+        assert error["code"] == "invalid_ticker"
+        assert error["details"][0]["path"] == "jobs[0].stocks[0].ticker"
+
+    @patch('stocks.yfinance.Ticker')
+    def test_market_data_outage_is_502(self, mock_ticker_class, client, sample_request_data):
+        mock = Mock()
+        type(mock).info = property(lambda self: (_ for _ in ()).throw(ConnectionError("down")))
+        mock_ticker_class.return_value = mock
+        sample_request_data["jobs"][0]["stocks"][0]["ticker"] = "OUTAGE"
+        response = client.post('/api/v2/plot', json=sample_request_data)
+        assert response.status_code == 502
+        assert response.get_json()["error"]["code"] == "market_data_unavailable"
+
+    @patch('app.get_cpi_instance')
+    def test_v2_envelope_and_inflation_warning(self, mock_cpi, client, sample_request_data):
+        sample_request_data["jobs"][0]["stocks"] = []
+        mock_cpi.side_effect = RuntimeError("BLS down")
+        response = client.post('/api/v2/plot', json=sample_request_data)
+        assert response.status_code == 200
+        body = response.get_json()
+        names = [s["name"] for s in body["series"]]
+        assert "Total Pay" in names
+        assert "Inflation Adjusted Starting Pay" not in names
+        assert len(body["warnings"]) == 1
+        assert body["series"][0]["x"][0] == "2024-01-01"
+        summary = body["summary"]
+        assert summary["jobCount"] == 1
+        assert summary["totalPay"]["peak"]["value"] >= summary["totalPay"]["first"]
+
+    def test_unknown_api_route_is_json_404(self, client):
+        response = client.get('/api/does-not-exist')
+        assert response.status_code == 404
+        assert response.get_json()["error"]["code"] == "not_found"

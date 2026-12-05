@@ -261,3 +261,26 @@ export function parseRequestPayload(raw: string): RequestPayload {
         "Unrecognized compensation file format: expected a \"jobs\" array (or legacy single-company format) and \"misc\" section."
     );
 }
+
+/** Which schema a raw import uses, so the UI can say when a legacy file was converted. */
+export function detectFormat(raw: string): "multi-company" | "legacy" | "unknown" {
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (isRecord(parsed)) {
+            if (Array.isArray(parsed.jobs)) {
+                return "multi-company";
+            }
+            if (isRecord(parsed.base) && isRecord(parsed.bonus)) {
+                return "legacy";
+            }
+        }
+    } catch {
+        // fall through
+    }
+    return "unknown";
+}
+
+/** Pretty-printed JSON in the same v2 format that parseRequestPayload accepts. */
+export function serializeRequestPayload(payload: RequestPayload): string {
+    return JSON.stringify(payload, null, 4);
+}

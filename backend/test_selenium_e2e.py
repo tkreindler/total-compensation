@@ -156,7 +156,7 @@ class TestFullStackSelenium:
         This test:
         1. Loads the React frontend
         2. Verifies default form data is present
-        3. Clicks the Submit button
+        3. Waits for the chart to load automatically
         4. Waits for API call to complete
         5. Validates Plotly chart renders
         6. Takes a screenshot
@@ -202,9 +202,9 @@ class TestFullStackSelenium:
         print("\n📋 Verifying form elements...")
 
         # Check for key form elements
-        start_date_input = driver.find_element(By.NAME, "startDate")
-        end_date_input = driver.find_element(By.NAME, "endDate")
-        inflation_input = driver.find_element(By.NAME, "predictedInflation")
+        start_date_input = driver.find_element(By.ID, "f-misc-startDate")
+        end_date_input = driver.find_element(By.ID, "f-misc-endDate")
+        inflation_input = driver.find_element(By.ID, "f-misc-predictedInflation")
 
         # Verify default values are present
         assert start_date_input.get_attribute("value"), "Start date should have default value"
@@ -216,23 +216,9 @@ class TestFullStackSelenium:
         print(f"  Predicted Inflation: {inflation_input.get_attribute('value')}")
         print("✓ Form has default values")
 
-        # Find and click the Submit button
-        print("\n🖱️  Finding Submit button...")
-        submit_button = WebDriverWait(driver, 10).until(
-            EC.element_to_be_clickable((By.XPATH, "//button[contains(text(), 'Submit')]"))
-        )
-        print("✓ Submit button found")
-
-        # Take screenshot before submit
+        # The chart loads automatically (no Submit button) once the form is valid
         screenshot_dir = Path(__file__).parent / 'screenshots'
         screenshot_dir.mkdir(exist_ok=True)
-        before_screenshot = screenshot_dir / 'before_submit.png'
-        driver.save_screenshot(str(before_screenshot))
-        print(f"✓ Screenshot saved: {before_screenshot}")
-
-        print("\n🚀 Clicking Submit button...")
-        submit_button.click()
-        print("✓ Submit button clicked")
 
         # Wait for API call to complete and chart to render
         # Look for Plotly elements (Plotly creates a div with class 'plotly')
@@ -285,7 +271,6 @@ class TestFullStackSelenium:
         print("✅ Full-Stack E2E Test PASSED")
         print("="*60)
         print(f"\n📸 Screenshots saved in: {screenshot_dir}")
-        print(f"  - Before submit: {before_screenshot.name}")
         print(f"  - After submit: {after_screenshot.name}")
 
     def test_chart_interactive_elements(
@@ -305,11 +290,8 @@ class TestFullStackSelenium:
 
         print("\n🧪 Testing chart interactive elements...")
 
-        # Load and submit (React app needs time to render)
+        # Load the app; the chart renders automatically
         driver.get('http://localhost:5000')
-        WebDriverWait(driver, 30).until(
-            EC.presence_of_element_located((By.XPATH, "//button[contains(text(), 'Submit')]"))
-        ).click()
 
         # Wait for chart
         WebDriverWait(driver, 30).until(

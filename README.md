@@ -27,7 +27,7 @@ For more complex changes you'll want to be able to use the provided vscode launc
 - Building with 'npm run build' is extremely slow and makes for painful iterating
     - Run the flask application as usual on port 8000
     - Run 'npm start' to start a second server on port 3000 that supports hot-reloading for frontend changes
-    - Temporarily change the api url in [Plot.tsx](https://github.com/tkreindler/total-compensation/blob/master/frontend/src/Plot.tsx) to hit against localhost:8000 where the flask application is hosted
+    - The dev server proxies `/api` requests to localhost:8000 (see `proxy` in frontend/package.json), so no code changes are needed
 - Change the static root in the flask server's [.env](https://github.com/tkreindler/total-compensation/blob/master/backend/.env) file if you would like
 
 Following these steps you can attach either the frontend or backend debugger using vscode and get a quick reloading experience.

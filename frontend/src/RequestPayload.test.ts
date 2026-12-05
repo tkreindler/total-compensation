@@ -1,11 +1,27 @@
 import { describe, expect, test } from "@jest/globals";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import Form from "./Form";
-import { parseRequestPayload } from "./RequestPayload";
+import Editor from "./Editor";
+import RequestPayload, { detectFormat, parseRequestPayload, serializeRequestPayload } from "./RequestPayload";
+import { validatePayload } from "./validate";
+
+function renderEditor(payload: RequestPayload): string {
+    return renderToStaticMarkup(
+        React.createElement(Editor, {
+            payload,
+            errors: validatePayload(payload),
+            expanded: payload.jobs.map(() => true),
+            onToggle: () => {},
+            onChange: () => {},
+            onAddJob: () => {},
+            onRemoveJob: () => {},
+            onDuplicateJob: () => {},
+        })
+    );
+}
 
 describe("parseRequestPayload", () => {
-    test("parses multi-company JSON payload and renders Form without crashing", () => {
+    test("parses multi-company JSON payload and renders the editor without crashing", () => {
         const raw = JSON.stringify({
             jobs: [
                 {
@@ -58,15 +74,14 @@ describe("parseRequestPayload", () => {
         expect(parsed.jobs[0].stocks).toHaveLength(2);
         expect(parsed.misc.endDate).toBe("2028-01-10");
 
-        const html = renderToStaticMarkup(
-            React.createElement(Form, {
-                initialState: parsed,
-                submitCallback: async () => {}
-            })
-        );
+        const html = renderEditor(parsed);
         expect(html).toContain("Microsoft");
         expect(html).toContain("On Hire Stock Award");
         expect(html).toContain("FY26 Annual Stock Award");
+        expect(validatePayload(parsed)).toEqual({});
+        expect(detectFormat(raw)).toBe("multi-company");
+        // export -> import round trips without loss
+        expect(parseRequestPayload(serializeRequestPayload(parsed))).toEqual(parsed);
     });
 
     test("migrates legacy single-company JSON with multiplier bonuses to multi-company schema", () => {
@@ -120,13 +135,10 @@ describe("parseRequestPayload", () => {
         expect(parsed.jobs[0].signingBonus.amount).toBe(50000);
         expect(parsed.jobs[0].stocks).toHaveLength(1);
 
-        const html = renderToStaticMarkup(
-            React.createElement(Form, {
-                initialState: parsed,
-                submitCallback: async () => {}
-            })
-        );
+        const html = renderEditor(parsed);
         expect(html).toContain("On Hire Stock Award");
+        expect(detectFormat(legacy)).toBe("legacy");
+        expect(validatePayload(parsed)).toEqual({});
     });
 
     test("rejects malformed or unrecognized JSON with clear errors", () => {
@@ -136,5 +148,16 @@ describe("parseRequestPayload", () => {
         expect(() =>
             parseRequestPayload(JSON.stringify({ misc: { startDate: "2022-01-01", endDate: "2026-01-01", predictedInflation: 1.03 } }))
         ).toThrow(/Unrecognized compensation file format/i);
+    });
+
+    test("parses a full-size v2 example file", () => {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const example = require("./fixtures/multi-company.json");
+        const parsed = parseRequestPayload(JSON.stringify(example));
+        expect(parsed.jobs[0].pay).toHaveLength(9);
+        expect(parsed.jobs[0].bonus.past).toHaveLength(5);
+        expect(parsed.jobs[0].stocks).toHaveLength(6);
+        expect(validatePayload(parsed)).toEqual({});
+        expect(parsed).toEqual(example);
     });
 });

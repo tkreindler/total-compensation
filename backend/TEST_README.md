@@ -35,8 +35,8 @@ The unit test suite includes **22 tests** covering:
 - Inflation-adjusted starting pay
 
 ### API Endpoints
-- POST `/api/v1.0/plot/` - Main plotting endpoint
-- Content-Type validation
+- POST `/api/v1.0/plot/` and `/api/v2/plot` plotting endpoints
+- Content-Type validation, payload validation, structured JSON errors
 - Multiple stock grants handling
 - Error handling
 

@@ -1,0 +1,128 @@
+{
+    "jobs": [
+        {
+            "name": "Example Corp",
+            "startDate": "2022-01-10",
+            "endDate": "",
+            "pay": [
+                {
+                    "startDate": "2022-01-10",
+                    "amount": 100000
+                },
+                {
+                    "startDate": "2022-09-01",
+                    "amount": 107500
+                },
+                {
+                    "startDate": "2022-12-01",
+                    "amount": 115000
+                },
+                {
+                    "startDate": "2023-08-21",
+                    "amount": 122500
+                },
+                {
+                    "startDate": "2023-12-01",
+                    "amount": 130000
+                },
+                {
+                    "startDate": "2024-09-01",
+                    "amount": 137500
+                },
+                {
+                    "startDate": "2025-09-01",
+                    "amount": 145000
+                },
+                {
+                    "startDate": "2026-06-15",
+                    "amount": 152500
+                },
+                {
+                    "startDate": "2026-09-01",
+                    "amount": 160000
+                }
+            ],
+            "bonus": {
+                "default": 0.15,
+                "past": [
+                    {
+                        "endDate": "2022-09-01",
+                        "amount": 10000
+                    },
+                    {
+                        "endDate": "2023-09-01",
+                        "amount": 12000
+                    },
+                    {
+                        "endDate": "2024-09-01",
+                        "amount": 14000
+                    },
+                    {
+                        "endDate": "2025-09-01",
+                        "amount": 16000
+                    },
+                    {
+                        "endDate": "2026-09-01",
+                        "amount": 18000
+                    }
+                ]
+            },
+            "signingBonus": {
+                "amount": 20000,
+                "duration": {
+                    "years": 2,
+                    "months": 0
+                }
+            },
+            "stocks": [
+                {
+                    "name": "On Hire Stock Award",
+                    "ticker": "MSFT",
+                    "shares": 50,
+                    "startDate": "2022-01-10",
+                    "endDate": "2025-08-15"
+                },
+                {
+                    "name": "FY22 Annual Stock Award",
+                    "ticker": "MSFT",
+                    "shares": 60,
+                    "startDate": "2022-08-31",
+                    "endDate": "2027-08-31"
+                },
+                {
+                    "name": "FY23 Annual Stock Award",
+                    "ticker": "MSFT",
+                    "shares": 70,
+                    "startDate": "2023-08-31",
+                    "endDate": "2028-08-31"
+                },
+                {
+                    "name": "FY24 Annual Stock Award",
+                    "ticker": "MSFT",
+                    "shares": 80,
+                    "startDate": "2024-08-31",
+                    "endDate": "2029-08-31"
+                },
+                {
+                    "name": "FY25 Annual Stock Award",
+                    "ticker": "MSFT",
+                    "shares": 90,
+                    "startDate": "2025-08-31",
+                    "endDate": "2030-08-31"
+                },
+                {
+                    "name": "FY26 Annual Stock Award",
+                    "ticker": "MSFT",
+                    "shares": 100,
+                    "startDate": "2026-08-31",
+                    "endDate": "2031-08-31"
+                }
+            ]
+        }
+    ],
+    "misc": {
+        "startDate": "2022-01-10",
+        "endDate": "2028-01-10",
+        "predictedInflation": 1.03
+    }
+}

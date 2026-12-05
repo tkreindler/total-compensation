@@ -3,17 +3,20 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Import Flask and render_template
-from flask import Flask, request
+from flask import Flask, Response, request
+from werkzeug.exceptions import HTTPException
 from flask_cors import cross_origin
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from dateutil.relativedelta import relativedelta
 import dateutil.parser as dparser
 import os
 import json
 import pandas as pd
 import math
+import traceback
 from cpi import inflater
 from stocks import price_tracker
+from validation import ApiError, validate_payload
 
 STATIC_ROOT = os.getenv('STATIC_ROOT')
 DISABLE_INFLATION = os.getenv('DISABLE_INFLATION')
@@ -40,37 +43,151 @@ app = Flask(__name__, static_folder=STATIC_ROOT, static_url_path="")
 def root():
     return app.send_static_file('index.html')
 
-# Define the API endpoint that returns a JSON response
-@app.route("/api/v1.0/plot/", methods=["POST"])
-@cross_origin()
-def api():
-    content_type = request.headers.get("Content-Type")
-    if content_type != "application/json":
-        return "Content-Type not supported!"
-    
-    data = request.get_json()
+API_PREFIX = "/api/"
+
+
+def _json_response(body, status: int = 200, default=str) -> Response:
+    return Response(json.dumps(body, default=default), status=status, mimetype="application/json")
+
+
+def _iso_default(value):
+    # v2 responses send plain YYYY-MM-DD dates rather than "YYYY-MM-DD 00:00:00"
+    if isinstance(value, (pd.Timestamp, datetime, date)):
+        return value.strftime("%Y-%m-%d")
+    return str(value)
+
+
+@app.errorhandler(ApiError)
+def handle_api_error(err: ApiError):
+    return _json_response(err.to_dict(), err.status)
+
+
+@app.errorhandler(HTTPException)
+def handle_http_error(err: HTTPException):
+    if not request.path.startswith(API_PREFIX):
+        return err
+    code = (err.name or "error").lower().replace(" ", "_")
+    return _json_response({"error": {"code": code, "message": err.description}}, err.code or 500)
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(err: Exception):
+    traceback.print_exc()
+    return _json_response({"error": {
+        "code": "internal_error",
+        "message": "Something went wrong while calculating your compensation. "
+                   "Please try again; if it keeps happening, check your inputs or file an issue.",
+    }}, 500)
+
+
+def read_payload():
+    if not request.is_json:
+        raise ApiError(415, "unsupported_media_type",
+                       "Content-Type not supported! Send the compensation data as application/json.")
+    data = request.get_json(silent=True)
+    if data is None:
+        raise ApiError(400, "invalid_json", "The request body is not valid JSON.")
+    return data
+
+
+def compute_plot(data) -> tuple[list, list[str]]:
+    """Validate a payload and build every chart series. Returns (series, warnings)."""
+    errors = validate_payload(data)
+    if errors:
+        noun = "problem" if len(errors) == 1 else "problems"
+        raise ApiError(422, "invalid_payload",
+                       f"Found {len(errors)} {noun} with the compensation data.", errors)
 
     series = []
+    warnings = []
 
-    for job in data["jobs"]:
+    for i, job in enumerate(data["jobs"]):
         series.append(getBaseSeries(job, data))
         series.append(getAnnualBonusSeries(job, data))
         series.append(getSigningBonusSeries(job, data))
 
-        for stock in job["stocks"]:
-            series.append(getStockSeries(stock, job, data))
+        for j, stock in enumerate(job["stocks"]):
+            series.append(get_stock_series_checked(stock, job, data, f"jobs[{i}].stocks[{j}]"))
 
     totalPaySeries = getTotalPaySeries(data, serieses=series)
     series.append(totalPaySeries)
 
-    try:
-        if not(DISABLE_INFLATION):
+    if not DISABLE_INFLATION:
+        try:
             series.append(getInflationAdjustedStartingPaySeries(data, totalPaySeries))
+        except Exception as e:
+            print("Skipping inflation line due to exception: \n%s" % str(e))
+            warnings.append("The inflation-adjusted starting pay line is unavailable right now "
+                            "(couldn't load CPI data). Everything else is up to date.")
+
+    return series, warnings
+
+
+def get_stock_series_checked(stock: dict, job: dict, data: dict, path: str) -> dict:
+    """getStockSeries, translating ticker/market-data failures into clear API errors."""
+    ticker = stock["ticker"].strip().upper()
+    try:
+        return getStockSeries({**stock, "ticker": ticker}, job, data)
+    except ValueError as e:
+        raise ApiError(422, "invalid_ticker",
+                       f"Couldn't find stock prices for \"{ticker}\" ({stock['name']}).",
+                       [{"path": f"{path}.ticker", "message": str(e)}])
     except Exception as e:
-        print("Skipping inflation line due to exception: \n%s" % str(e))
-    
-    # get preloaded response json
-    return json.dumps(series, default=str)
+        print("Market data lookup failed for %s: %s" % (ticker, e))
+        raise ApiError(502, "market_data_unavailable",
+                       f"Couldn't reach Yahoo Finance to price \"{ticker}\". "
+                       "This is usually temporary, so try again in a minute.",
+                       [{"path": f"{path}.ticker", "message": "Market data lookup failed."}])
+
+
+def build_summary(data: dict, series: list) -> dict:
+    total = next(s for s in series if s["name"] == "Total Pay")
+    points = list(zip(total["x"], total["y"]))
+    summary = {
+        "startDate": data["misc"]["startDate"],
+        "endDate": data["misc"]["endDate"],
+        "jobCount": len(data["jobs"]),
+        "seriesCount": len(series),
+        "totalPay": None,
+    }
+    if points:
+        today = pd.Timestamp(date.today()).replace(day=1)
+        current = next((y for x, y in points if x == today), None)
+        peak_x, peak_y = max(points, key=lambda p: p[1])
+        summary["totalPay"] = {
+            "first": points[0][1],
+            "last": points[-1][1],
+            "current": current,
+            "peak": {"date": peak_x, "value": peak_y},
+        }
+    return summary
+
+
+@app.route("/api/v1.0/plot/", methods=["POST"])
+@cross_origin()
+def api():
+    """Original endpoint: returns a bare list of Plotly series."""
+    series, _ = compute_plot(read_payload())
+    return _json_response(series)
+
+
+@app.route("/api/v2/plot", methods=["POST"])
+@cross_origin()
+def api_v2():
+    """Returns {series, warnings, summary} with ISO dates."""
+    data = read_payload()
+    series, warnings = compute_plot(data)
+    return _json_response({
+        "series": series,
+        "warnings": warnings,
+        "summary": build_summary(data, series),
+    }, default=_iso_default)
+
+
+@app.route("/api/health", methods=["GET"])
+def health():
+    return _json_response({"status": "ok"})
+
 
 def getTotalPaySeries(data: dict, serieses: list) -> dict:
     startDate = dparser.parse(data["misc"]["startDate"])

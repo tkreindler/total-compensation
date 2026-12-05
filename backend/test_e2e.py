@@ -630,7 +630,7 @@ class TestAPIResilience:
 
     def test_api_with_invalid_ticker(self, client, real_world_request_data):
         """Test API behavior with an invalid stock ticker."""
-        real_world_request_data["jobs"][0]["stocks"][0]["ticker"] = "INVALID_TICKER_XYZ"
+        real_world_request_data["jobs"][0]["stocks"][0]["ticker"] = "ZZINVALIDXYZ"
 
         # In test mode, Flask raises exceptions instead of returning 500
         # So we need to temporarily disable testing mode to test error handling
@@ -645,9 +645,10 @@ class TestAPIResilience:
                 content_type='application/json'
             )
 
-            # Should fail with 500 due to ValueError from invalid ticker
-            assert response.status_code == 500
-            print("✓ API properly rejects invalid ticker with 500 error")
+            # Should fail with a structured 422 pointing at the bad ticker
+            assert response.status_code == 422
+            assert response.get_json()["error"]["code"] == "invalid_ticker"
+            print("✓ API properly rejects invalid ticker with 422 error")
         finally:
             flask_app.config['TESTING'] = original_testing
 
