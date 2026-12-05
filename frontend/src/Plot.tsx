@@ -15,7 +15,8 @@ interface PlotData
 
 interface State
 {
-    "plotData": PlotData | undefined
+    "plotData": PlotData | undefined,
+    "error": { request: RequestPayload, message: string } | undefined
 }
 interface Props
 {
@@ -37,6 +38,11 @@ const PlotlyPlot: React.FC<Props> = ({ request }) =>
             body: JSON.stringify(request)
         });
 
+        if (!response.ok)
+        {
+            throw new Error(`Plot request failed (HTTP ${response.status}).`);
+        }
+
         const data: ResponsePayload = await response.json()
 
         console.log("finished async plot request")
@@ -49,6 +55,7 @@ const PlotlyPlot: React.FC<Props> = ({ request }) =>
         // set state to asynchronously reload with the graph
         setState(prevState => ({
             ...prevState,
+            error: undefined,
             plotData: {
                 ...prevState.plotData,
                 request: request,
@@ -58,7 +65,7 @@ const PlotlyPlot: React.FC<Props> = ({ request }) =>
     }
 
     // Create a state to store the input fields
-    const [state, setState] = useState<State>({ "plotData": undefined });
+    const [state, setState] = useState<State>({ "plotData": undefined, "error": undefined });
 
     if (!request)
     {
@@ -69,6 +76,13 @@ const PlotlyPlot: React.FC<Props> = ({ request }) =>
 
     const today = new Date();
 
+    if (state.error && state.error.request === request)
+    {
+        return (
+            <div role="alert" style={{ color: "red" }}>{state.error.message}</div>
+        )
+    }
+
     if (!state.plotData ||
         state.plotData.request !== request)
     {
@@ -78,7 +92,15 @@ const PlotlyPlot: React.FC<Props> = ({ request }) =>
         console.log(pretty)
 
         doAsyncRequest(request)
-            .catch(err => console.error(err))
+            .catch(err =>
+            {
+                console.error(err);
+                const message = err instanceof Error ? err.message : "Failed to load plot.";
+                setState(prevState => ({
+                    ...prevState,
+                    error: { request, message }
+                }));
+            })
         
         return(
             <div>Loading...</div>
@@ -98,6 +120,8 @@ const PlotlyPlot: React.FC<Props> = ({ request }) =>
         }
     }
     
+    const firstX = plotData.response[0]?.x[0] ?? request.misc.startDate;
+
     const layout: Partial<Plotly.Layout> = {
         title: {
             text: "Total Compensation"
@@ -107,7 +131,7 @@ const PlotlyPlot: React.FC<Props> = ({ request }) =>
                 text: "Date"
             },
             type: 'date',
-            range: [plotData.response[0].x[0], request.misc.endDate],
+            range: [firstX, request.misc.endDate],
         },
         yaxis: {
             title: {

@@ -1,4 +1,4 @@
-import RequestPayload, { Job, Misc, Pay, PastBonus, Stock } from "./RequestPayload";
+import RequestPayload, { Job, Misc, Pay, PastBonus, Stock, parseRequestPayload } from "./RequestPayload";
 import React, { useState } from "react";
 import FileSaver from 'file-saver';
 
@@ -17,6 +17,7 @@ const Form: React.FC<Props> = ({ initialState, submitCallback }) =>
 {
     // Create a state to store the input fields
     const [state, setState] = useState<State>({ "payload": initialState });
+    const [importError, setImportError] = useState<string | null>(null);
 
     // every job edit goes through here so the rest of the payload is left untouched
     const updateJob = (index: number, update: (job: Job) => Job) =>
@@ -728,30 +729,46 @@ const Form: React.FC<Props> = ({ initialState, submitCallback }) =>
     {
         const files = e.target.files;
 
-        if (!files)
+        if (!files || files.length === 0)
         {
-            console.error("no files found in upload");
             return;
         }
 
         const file = files[0];
+        // Allow re-selecting the same file later
+        e.target.value = "";
 
-        if (file.type !== "application/json")
+        const isJsonFile = file.type === "application/json" || file.name.toLowerCase().endsWith(".json");
+        if (!isJsonFile)
         {
-            console.error("Uploaded file is not a json file");
+            setImportError("Uploaded file is not a JSON file.");
             return;
         }
 
         const reader = new FileReader();
         reader.onload = () =>
         {
-            // define the onload callback
-            const result = JSON.parse(reader.result as string) as RequestPayload;
+            try
+            {
+                const result = parseRequestPayload(typeof reader.result === "string" ? reader.result : "");
 
-            setState(prevState => ({
-                ...prevState,
-                payload: result
-            }));
+                setState(prevState => ({
+                    ...prevState,
+                    payload: result
+                }));
+                setImportError(null);
+            }
+            catch (err)
+            {
+                const message = err instanceof Error ? err.message : "Failed to import JSON file.";
+                console.error("Failed to import JSON file:", err);
+                setImportError(message);
+            }
+        };
+
+        reader.onerror = () =>
+        {
+            setImportError("Failed to read uploaded file.");
         };
 
         reader.readAsText(file);
@@ -766,6 +783,7 @@ const Form: React.FC<Props> = ({ initialState, submitCallback }) =>
             </button>
             <hr />
             {miscellaneous}
+            {importError && <p role="alert" style={{ color: "red" }}>{importError}</p>}
             <button type="button" onClick={async () => await submitCallback(state.payload)}>
                 Submit
             </button>
@@ -779,6 +797,7 @@ const Form: React.FC<Props> = ({ initialState, submitCallback }) =>
             <input
                 id="import-button-hidden"
                 type="file"
+                accept=".json,application/json"
                 onChange={importPayload}
                 style={{ display: "none" }}
             />
